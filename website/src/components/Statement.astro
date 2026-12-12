@@ -1,0 +1,26 @@
+---
+const notes = [
+    ['Sin conexión', 'La red puede caer; la música sigue'],
+    ['Sin suscripción', 'Nada caduca ni se bloquea'],
+    ['Sin límites', 'Tu biblioteca es tuya'],
+];
+---
+
+<section class="statement section" id="manifiesto" aria-labelledby="manifiesto-h" data-moment="word-highlight">
+    <div class="wrap">
+        <h2 id="manifiesto-h" class="mo-wh__text">
+            Tu biblioteca no viaja a un servidor ni a ninguna nube: <strong>se queda en tu equipo</strong>.
+        </h2>
+        <p class="t-lead statement__lead">
+            Ciacco lee tu carpeta donde está, la ordena y la reproduce sin cuentas ni anuncios.
+        </p>
+        <dl class="facts statement__facts" data-ui>
+            {notes.map(([term, value]) => (
+                <div>
+                    <dt>{term}</dt>
+                    <dd>{value}</dd>
+                </div>
+            ))}
+        </dl>
+    </div>
+</section>

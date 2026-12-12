@@ -1,0 +1,103 @@
+---
+import { tracks, shelf } from '../data/tracks.js';
+
+const track = tracks[0];
+---
+
+<div class="frame" aria-hidden="true" data-frame data-slot="app-frame" style={`--frame-accent: ${track.accent}`}>
+    <div class="frame__body">
+        <aside class="frame__rail">
+            <div class="frame__logo"><img src="/assets/ciacco-mark.png" alt="" width="22" height="22" /></div>
+            <div class="frame__rail-group">
+                <span class="frame__icon is-active">
+                    <svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1Z" /></svg>
+                </span>
+                <span class="frame__icon">
+                    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
+                </span>
+                <span class="frame__icon">
+                    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.4" /></svg>
+                </span>
+                <span class="frame__icon">
+                    <svg viewBox="0 0 24 24"><path d="M12 20s-7.5-4.4-7.5-9.5A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 7.5 3.5C19.5 15.6 12 20 12 20Z" /></svg>
+                </span>
+                <span class="frame__icon">
+                    <svg viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></svg>
+                </span>
+            </div>
+            <div class="frame__rail-foot">
+                <span class="frame__icon">
+                    <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>
+                </span>
+                <span class="frame__icon">
+                    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.3 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.4 2.6a7 7 0 0 0-1.7 1l-2.3-1-2 3.4 2 1.5a7 7 0 0 0 0 2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 1.7 1l.4 2.6h5l.4-2.6a7 7 0 0 0 1.7-1l2.3 1 2-3.4-2-1.5c.1-.3.1-.7.1-1Z" /></svg>
+                </span>
+            </div>
+        </aside>
+
+        <div class="frame__main">
+            <div class="frame__top">
+                <span class="frame__crumb">Biblioteca</span>
+                <span class="frame__search">
+                    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
+                    <span>Buscar en tu música</span>
+                </span>
+            </div>
+
+            <div class="frame__greet">
+                <div>
+                    <p class="frame__hello">Buenas noches</p>
+                    <p class="frame__headline">Todo tu sonido, en un solo lugar.</p>
+                </div>
+                <span class="frame__count">Local</span>
+            </div>
+
+            <div class="frame__now">
+                <div class="frame__art">
+                    <img src={track.cover} alt="" width="132" height="132" data-frame-cover />
+                    <span class="frame__art-glow"></span>
+                </div>
+                <div class="frame__now-copy">
+                    <p class="frame__kicker">Ahora suena</p>
+                    <p class="frame__title" data-frame-title>{track.title}</p>
+                    <p class="frame__artist" data-frame-artist>{track.artist}</p>
+                    <p class="frame__album" data-frame-album>{track.album}</p>
+                    <div class="frame__lyric" data-frame-lyric>
+                        <span class="w">Si</span><span class="w">la</span><span class="w">noche</span><span class="w">se</span><span class="w">apaga,</span><span class="w">la</span><span class="w">voz</span><span class="w">se</span><span class="w">queda</span><span class="w">aquí</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="frame__shelf">
+                <div class="frame__shelf-head">
+                    <span>Recientes</span>
+                    <span>Ver todo</span>
+                </div>
+                <div class="frame__shelf-row">
+                    {shelf.map((cover) => <img src={cover} alt="" width="54" height="54" loading="lazy" />)}
+                </div>
+            </div>
+
+            <div class="frame__bar">
+                <div class="frame__bar-track"><span class="frame__bar-fill" data-frame-progress></span></div>
+                <div class="frame__bar-inner">
+                    <div class="frame__mini">
+                        <img src={track.cover} alt="" width="34" height="34" data-frame-mini-cover />
+                        <div>
+                            <p data-frame-mini-title>{track.title}</p>
+                            <span data-frame-mini-artist>{track.artist}</span>
+                        </div>
+                    </div>
+                    <div class="frame__controls">
+                        <span class="frame__icon frame__icon--small"><svg viewBox="0 0 24 24"><path d="M3 7h5c4 0 4 10 8 10h5M18 14l3 3-3 3M3 17h5c1.7 0 2.7-1.7 3.6-3.5" /></svg></span>
+                        <span class="frame__icon frame__icon--small"><svg viewBox="0 0 24 24"><path d="M18 5v14L8 12Z" /><path d="M6 5v14" /></svg></span>
+                        <span class="frame__icon frame__icon--play"><svg viewBox="0 0 24 24"><path d="M9 6.5v11l9-5.5Z" /></svg></span>
+                        <span class="frame__icon frame__icon--small"><svg viewBox="0 0 24 24"><path d="M6 5v14l10-7Z" /><path d="M18 5v14" /></svg></span>
+                        <span class="frame__icon frame__icon--small"><svg viewBox="0 0 24 24"><path d="M21 7h-5c-4 0-4 10-8 10H3M6 14l-3 3 3 3" /></svg></span>
+                    </div>
+                    <div class="frame__time"><span data-frame-time>1:42</span><span>3:26</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

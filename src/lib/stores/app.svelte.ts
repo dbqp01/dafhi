@@ -31,11 +31,14 @@ import {
     isTauriRuntime,
     loadSyncPairingCmd,
     localAlignStatusCmd,
+    closeFloatingPlayerCmd,
     openExternalUrl,
+    openFloatingPlayerCmd,
     pausePlaybackCmd,
     playTrackCmd,
     preloadNextTrackCmd,
     prepareLocalAlignCmd,
+    saveLyricsTimingCmd,
     recordTrackPlayCmd,
     recordTrackSkipCmd,
     removeFolder,
@@ -44,6 +47,7 @@ import {
     resumePlaybackCmd,
     saveSyncPairingCmd,
     seekPlaybackCmd,
+    sendLanSyncControlCmd,
     setRestoredTrackCmd,
     setAudioMeterEnabledCmd,
     setEqualizerCmd,
@@ -58,6 +62,7 @@ import {
     updateDiscordPresenceCmd,
     updateSettingsCmd,
 } from '../api';
+import { readFloatingBounds } from '../floating/floating-bounds';
 import {
     AMOLED_SURFACES,
     ambientTokens,
@@ -104,6 +109,7 @@ import type {
     PlaybackState,
     Playlist,
     SleepTimerMode,
+    SyncControlEvent,
     SyncPairing,
     SyncProfile,
     SyncProgress,
@@ -122,6 +128,26 @@ const THEME_PRESET_STORAGE_KEY = 'ciacco.themePreset.v1';
 const BACKDROP_MODE_KEY = 'ciacco.backdropMode.v1';
 const COVER_STYLE_KEY = 'ciacco.coverStyle.v1';
 const SYNESTHESIA_TUNING_KEY = 'ciacco.synesthesiaTuning.v1';
+
+const EMPTY_SYNC_SERVER: SyncServerInfo = {
+    running: false,
+    url: null,
+    token: null,
+    qrSvg: null,
+    profile: 'original',
+    trackCount: 0,
+    port: 0,
+    wanUrl: null,
+    wanQrSvg: null,
+    gateway: {
+        available: false,
+        url: null,
+        externalIp: null,
+        externalPort: 0,
+        localPort: 0,
+        error: null,
+    },
+};
 const SYNESTHESIA_PROFILES_KEY = 'ciacco.synesthesiaProfiles.v1';
 const MAX_SYNESTHESIA_PROFILES = 12;
 const ARTIST_IMAGES_KEY = 'ciacco.artist-images.v1';
@@ -169,6 +195,10 @@ function localAlignErrorText(error: unknown): string {
     if (/SHA-256|dañado/i.test(message)) {
         return 'El archivo del modelo se descargó dañado. Inténtalo de nuevo.';
     }
+    if (/Sincronización cancelada/i.test(message)) return 'Sincronización cancelada.';
+    if (/invalid_lrc/i.test(message)) return 'La letra editada no tiene líneas válidas.';
+    if (/backup_failed/i.test(message)) return 'No se pudo crear la copia de seguridad del .lrc.';
+    if (/no_writable_store/i.test(message)) return 'No se pudo guardar la letra en este equipo.';
     if (/cancelada/i.test(message)) return 'Descarga cancelada.';
     if (/descarg|HTTP|conexión|interrumpi/i.test(message)) {
         return 'No se pudo descargar el modelo local. Revisa tu conexión e inténtalo de nuevo.';
@@ -233,6 +263,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     syncPort: 47823,
     syncToken: '',
     onboardingVersion: 0,
+    floatingPlayerEnabled: false,
 };
 
 class ReactivePlaybackState implements PlaybackState {
@@ -454,6 +485,8 @@ class AppStore {
     eqModalOpen = $state(false);
     shortcutsModalOpen = $state(false);
     miniPlayerMode = $state(false);
+    /** The separate always-on-top window is alive (desktop only). */
+    floatingPlayerOpen = $state(false);
     /**
      * Gates the cover crossfade and entry animations in the player views. View
      * transitions were removed (black flash in WebView2), so this stays false.
@@ -556,7 +589,9 @@ class AppStore {
     private unlistenPlaybackStateChanged: UnlistenFn | null = null;
     private unlistenUpdateProgress: UnlistenFn | null = null;
     private unlistenSyncProgress: UnlistenFn | null = null;
+    private unlistenSyncControl: UnlistenFn | null = null;
     private unlistenOpenAudioFiles: UnlistenFn | null = null;
+    private unlistenFloatingClosed: UnlistenFn | null = null;
     private updateCheckTimer: ReturnType<typeof setTimeout> | null = null;
     private listenerCleanups: (() => void)[] = [];
 
@@ -568,15 +603,7 @@ class AppStore {
     updateError = $state<string | null>(null);
 
     // LAN Sync
-    syncServer = $state<SyncServerInfo>({
-        running: false,
-        url: null,
-        token: null,
-        qrSvg: null,
-        profile: 'original',
-        trackCount: 0,
-        port: 0,
-    });
+    syncServer = $state<SyncServerInfo>({ ...EMPTY_SYNC_SERVER });
     savedSyncPairing = $state<SyncPairing | null>(null);
     private syncPairingLoaded = false;
     syncProgress = $state<SyncProgress>({
@@ -653,6 +680,7 @@ class AppStore {
     lyrics = $state<LyricsResult | null>(null);
     lyricsLoading = $state(false);
     lyricsAligningPath = $state<string | null>(null);
+    lyricsAlignCancelling = $state(false);
     lyricsAlignError = $state<string | null>(null);
     /** Coarse stage shown while the local model works; there is no real progress yet. */
     lyricsAnalyzeStage = $state<
@@ -911,6 +939,14 @@ class AppStore {
                 // Event listener unavailable in non-Tauri / restricted environments
             }
             try {
+                this.unlistenSyncControl?.();
+                this.unlistenSyncControl = await listen<SyncControlEvent>('sync-control', (event) => {
+                    void this.handleSyncControlEvent(event.payload);
+                });
+            } catch {
+                // Event listener unavailable in non-Tauri / restricted environments
+            }
+            try {
                 this.unlistenPlaybackStateChanged?.();
                 this.unlistenPlaybackStateChanged = await listen('playback-state-changed', () => {
                     void this.resyncAfterBackground();
@@ -934,7 +970,19 @@ class AppStore {
                 this.unlistenSyncProgress = await listen<SyncProgress>(
                     'sync-progress',
                     (event) => {
+                        const wasBusy = this.syncBusy;
                         this.syncProgress = event.payload;
+                        if (event.payload.running) return;
+                        this.syncBusy = false;
+                        // Android auto-resume runs without a command promise, so this
+                        // listener owns the finish: refresh the library and pairing.
+                        void this.loadSyncPairing(true);
+                        if (!wasBusy && event.payload.stage === 'done') {
+                            this.showToast('Sincronización en segundo plano completada');
+                            void this.loadLibrary().then(() => {
+                                this.metaVersion++;
+                            });
+                        }
                     },
                 );
             } catch {
@@ -949,10 +997,23 @@ class AppStore {
                 // Event listener unavailable in non-Tauri / restricted environments
             }
             try {
+                this.unlistenFloatingClosed?.();
+                this.unlistenFloatingClosed = await listen('floating-player-closed', () => {
+                    void this.handleFloatingPlayerClosed();
+                });
+            } catch {
+                // Event listener unavailable in non-Tauri / restricted environments
+            }
+            if (!isAndroidUA && this.settings.floatingPlayerEnabled) {
+                void this.toggleFloatingPlayer(true);
+            }
+            try {
                 this.syncServer = await getLanSyncStatusCmd();
             } catch {
                 // Sync status unavailable; keep default stopped state
             }
+            // The phone remote lives wherever the stored pairing does.
+            void this.loadSyncPairing();
         }
 
         await this.loadLibrary();
@@ -1259,6 +1320,49 @@ class AppStore {
                     }
                 } catch {
                     // Ignore sync errors
+                }
+                break;
+            }
+        }
+    }
+
+    // Transport commands from a paired phone (the PC's LAN server forwards them).
+    private async handleSyncControlEvent(event: SyncControlEvent): Promise<void> {
+        // The WebView may have been suspended while the engine kept playing.
+        await this.resyncAfterBackground();
+        switch (event.action) {
+            case 'toggle':
+                await this.togglePlayPause();
+                break;
+            case 'play':
+                if (!this.playback.isPlaying || this.playback.isPaused) await this.togglePlayPause();
+                break;
+            case 'pause':
+                if (this.playback.isPlaying && !this.playback.isPaused) await this.togglePlayPause();
+                break;
+            case 'next':
+                await this.nextTrack(true);
+                break;
+            case 'previous':
+                await this.prevTrack();
+                break;
+            case 'seek':
+                if (typeof event.positionMs === 'number') await this.seek(event.positionMs);
+                break;
+            case 'volume':
+                if (typeof event.volume === 'number') await this.setVolume(event.volume);
+                break;
+            case 'play-track': {
+                const path = event.path;
+                if (!path) return;
+                const target = this.normalizeTrackPath(path);
+                const track = this.tracks.find(
+                    (candidate) => this.normalizeTrackPath(candidate.path) === target,
+                );
+                if (track) {
+                    await this.playTrack(track);
+                } else {
+                    this.showToast('Esa canción no está en la biblioteca de este PC');
                 }
                 break;
             }
@@ -1798,6 +1902,44 @@ class AppStore {
         const cover = document.querySelector('.mini-cover');
         this.coverFlipOrigin = cover ? cover.getBoundingClientRect() : null;
         this.setMiniPlayerMode(false);
+    }
+
+    // --- Floating player (separate always-on-top window, desktop only) ---
+
+    async toggleFloatingPlayer(enabled: boolean): Promise<void> {
+        if (!isTauriRuntime() || isAndroidUA) return;
+        if (!enabled) {
+            if (this.settings.floatingPlayerEnabled) {
+                await this.updateSettings({ floatingPlayerEnabled: false });
+            }
+            try {
+                await closeFloatingPlayerCmd();
+            } catch {
+                // The window may already be closed.
+            }
+            this.floatingPlayerOpen = false;
+            return;
+        }
+        try {
+            await openFloatingPlayerCmd(readFloatingBounds(localStorage));
+            this.floatingPlayerOpen = true;
+            if (!this.settings.floatingPlayerEnabled) {
+                await this.updateSettings({ floatingPlayerEnabled: true });
+            }
+        } catch {
+            this.floatingPlayerOpen = false;
+            this.showToast('No se pudo abrir el reproductor flotante');
+            if (this.settings.floatingPlayerEnabled) {
+                await this.updateSettings({ floatingPlayerEnabled: false });
+            }
+        }
+    }
+
+    private async handleFloatingPlayerClosed(): Promise<void> {
+        this.floatingPlayerOpen = false;
+        if (this.settings.floatingPlayerEnabled) {
+            await this.updateSettings({ floatingPlayerEnabled: false });
+        }
     }
 
     // Ctrl/Cmd+K from the player views: land on the collection and open the search field.
@@ -2998,6 +3140,7 @@ class AppStore {
                     this.lyricsAligningPath = null;
                     this.lyricsAnalyzeStage = null;
                 }
+                this.lyricsAlignCancelling = false;
             }
         })();
 
@@ -3079,6 +3222,24 @@ class AppStore {
                 this.lyricsAligningPath = null;
                 this.lyricsAnalyzeStage = null;
             }
+            this.lyricsAlignCancelling = false;
+        }
+    }
+
+    /** Writes the LRC edited in the timing studio; the backend backs up the sidecar first. */
+    async saveLyricsTiming(track: Track, lrc: string): Promise<boolean> {
+        try {
+            const store = await saveLyricsTimingCmd(track, lrc);
+            await this.fetchLyricsForTrack(track, true);
+            this.showToast(
+                store === 'sidecar'
+                    ? 'Tiempos guardados en el .lrc'
+                    : 'Tiempos guardados en la app',
+            );
+            return true;
+        } catch (error) {
+            this.showToast(localAlignErrorText(error), undefined, 5000);
+            return false;
         }
     }
 
@@ -3127,11 +3288,12 @@ class AppStore {
     }
 
     async cancelLocalAlignDownload(): Promise<void> {
-        if (!isTauriRuntime()) return;
+        if (!isTauriRuntime() || !this.lyricsAligningPath) return;
+        this.lyricsAlignCancelling = true;
         try {
             await cancelLocalAlignDownloadCmd();
         } catch {
-            // The download loop reports cancellation by itself.
+            // The running download/alignment reports cancellation by itself.
         }
     }
 
@@ -3782,15 +3944,7 @@ class AppStore {
             if (this.syncServer.running) {
                 await stopLanSyncServerCmd();
                 this.settings.syncEnabled = false;
-                this.syncServer = {
-                    running: false,
-                    url: null,
-                    token: null,
-                    qrSvg: null,
-                    profile,
-                    trackCount: 0,
-                    port: 0,
-                };
+                this.syncServer = { ...EMPTY_SYNC_SERVER, profile };
                 this.showToast('Servidor LAN detenido');
             } else {
                 this.syncServer = await startLanSyncServerCmd(profile);
@@ -3870,7 +4024,7 @@ class AppStore {
             this.syncError = 'Ingresa la URL de emparejamiento o código QR';
             return;
         }
-        if (this.syncBusy) return;
+        if (this.syncBusy || this.syncProgress.running) return;
         const cleanToken = token?.trim() ? token.trim() : null;
         this.syncBusy = true;
         this.syncResult = null;
@@ -3932,7 +4086,7 @@ class AppStore {
     }
 
     async cancelLanSyncClient(): Promise<void> {
-        if (!this.syncBusy) return;
+        if (!this.syncBusy && !this.syncProgress.running) return;
         try {
             await cancelLanSyncClientCmd();
         } catch {
@@ -3940,8 +4094,8 @@ class AppStore {
         }
     }
 
-    async loadSyncPairing(): Promise<SyncPairing | null> {
-        if (this.syncPairingLoaded) return this.savedSyncPairing;
+    async loadSyncPairing(force = false): Promise<SyncPairing | null> {
+        if (this.syncPairingLoaded && !force) return this.savedSyncPairing;
         this.syncPairingLoaded = true;
         try {
             this.savedSyncPairing = await loadSyncPairingCmd();
@@ -4073,8 +4227,12 @@ class AppStore {
         this.unlistenUpdateProgress = null;
         this.unlistenSyncProgress?.();
         this.unlistenSyncProgress = null;
+        this.unlistenSyncControl?.();
+        this.unlistenSyncControl = null;
         this.unlistenOpenAudioFiles?.();
         this.unlistenOpenAudioFiles = null;
+        this.unlistenFloatingClosed?.();
+        this.unlistenFloatingClosed = null;
         this.stopPolling();
         if (this.volumeRaf) {
             cancelAnimationFrame(this.volumeRaf);

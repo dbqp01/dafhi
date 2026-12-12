@@ -142,18 +142,106 @@ pub async fn fetch_remote_now_playing(db: &Database) -> Option<SyncNowPlaying> {
         .timeout(Duration::from_millis(2500))
         .build()
         .ok()?;
-    let resp = client
-        .get(format!("{}/now-playing", pairing.url.trim_end_matches('/')))
-        .header(AUTHORIZATION, format!("Bearer {}", pairing.token))
-        .header("x-ciacco-sync-version", SYNC_PROTOCOL_VERSION.to_string())
-        .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
+    for base in pairing_bases(&pairing) {
+        let Ok(resp) = client
+            .get(format!("{}/now-playing", base.trim_end_matches('/')))
+            .header(AUTHORIZATION, format!("Bearer {}", pairing.token))
+            .header("x-ciacco-sync-version", SYNC_PROTOCOL_VERSION.to_string())
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(body) = resp.bytes().await else {
+            continue;
+        };
+        if let Ok(now_playing) = serde_json::from_slice::<SyncNowPlaying>(&body) {
+            return Some(now_playing);
+        }
     }
-    let body = resp.bytes().await.ok()?;
-    serde_json::from_slice::<SyncNowPlaying>(&body).ok()
+    None
+}
+
+/// LAN endpoint first, then the public one learned from the PC.
+fn pairing_bases(pairing: &crate::sync::pairing_store::SyncPairing) -> Vec<String> {
+    let mut bases = vec![pairing.url.clone()];
+    if let Some(remote) = pairing
+        .remote_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|remote| !remote.is_empty() && *remote != pairing.url)
+    {
+        bases.push(remote.to_string());
+    }
+    bases
+}
+
+/// Sends an authenticated transport command to the paired PC, falling back to
+/// the public endpoint when the LAN one is unreachable (e.g. outside home).
+pub async fn send_remote_control(
+    db: &Database,
+    action: &str,
+    position_ms: Option<u64>,
+    volume: Option<f32>,
+    serve_rel_path: Option<&str>,
+) -> Result<(), String> {
+    let pairing = crate::sync::pairing_store::load_pairing(db)?
+        .ok_or_else(|| "No hay un PC emparejado".to_string())?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(8))
+        .build()
+        .map_err(|e| format!("Failed creating control client: {e}"))?;
+    let body = serde_json::to_vec(&serde_json::json!({
+        "action": action,
+        "positionMs": position_ms,
+        "volume": volume,
+        "serveRelPath": serve_rel_path,
+    }))
+    .map_err(|e| format!("Failed building control payload: {e}"))?;
+
+    let mut last_error = "No se pudo contactar al PC".to_string();
+    for base in pairing_bases(&pairing) {
+        match client
+            .post(format!("{}/control", base.trim_end_matches('/')))
+            .header(AUTHORIZATION, format!("Bearer {}", pairing.token))
+            .header("x-ciacco-sync-version", SYNC_PROTOCOL_VERSION.to_string())
+            .header("content-type", "application/json")
+            .body(body.clone())
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => return Ok(()),
+            Ok(resp) => {
+                last_error = format!("El PC respondió HTTP {} al control remoto", resp.status())
+            }
+            Err(err) => last_error = format!("No se pudo contactar al PC: {err}"),
+        }
+    }
+    Err(last_error)
+}
+
+/// Plays one track of the local mirror on the paired PC. The server resolves the
+/// mirror-relative path against its own manifest before touching anything.
+pub async fn play_track_on_remote(db: &Database, track_path: &str) -> Result<(), String> {
+    let mirror_root = resolve_mirror_root(db, None)?;
+    let track = canonicalize_clean(Path::new(track_path))
+        .map_err(|e| format!("Failed resolving track path: {e}"))?;
+    let rel = track
+        .strip_prefix(&mirror_root)
+        .map_err(|_| "La canción no está dentro de la carpeta de sincronización".to_string())?;
+    let rel = rel
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/");
+    if !is_safe_rel_path(&rel) {
+        return Err("Ruta de sincronización inválida".to_string());
+    }
+    send_remote_control(db, "play-track", None, None, Some(&rel)).await
 }
 
 /// Resolves the mirror directory (`<Music>/Ciacco/Sync` by default or explicit `target_dir`).
@@ -399,6 +487,12 @@ pub async fn run_lan_sync_client(
     target_dir: Option<String>,
     cancel_flag: Arc<AtomicBool>,
 ) -> Result<SyncResult, String> {
+    // Saved before the transfer starts (not only on success) so an interrupted
+    // first sync can resume on the next launch.
+    if let Err(err) = crate::sync::pairing_store::begin_sync(&db, &pairing_url, token.as_deref()) {
+        log::warn!("[SyncClient] Could not persist pairing before sync: {err}");
+    }
+
     let result = run_lan_sync_client_inner(
         &db,
         indexer,
@@ -409,6 +503,14 @@ pub async fn run_lan_sync_client(
         &cancel_flag,
     )
     .await;
+
+    // Failed runs keep pending_sync so the next launch retries in the background.
+    // shortcut: a rejected token also retries each launch; forgetting the pairing stops it.
+    if result.is_ok() || cancel_flag.load(Ordering::SeqCst) {
+        if let Err(err) = crate::sync::pairing_store::finish_sync(&db) {
+            log::warn!("[SyncClient] Could not clear pending sync: {err}");
+        }
+    }
 
     if let Err(ref err) = result {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -455,7 +557,7 @@ async fn run_lan_sync_client_inner(
     cancel_flag: &AtomicBool,
 ) -> Result<SyncResult, String> {
     check_cancelled(cancel_flag)?;
-    let (base_url, token) = parse_pairing_input(pairing_url, token_override)?;
+    let (mut base_url, token) = parse_pairing_input(pairing_url, token_override)?;
     let mirror_root = resolve_mirror_root(db, target_dir)?;
 
     emit_sync_progress(
@@ -482,13 +584,68 @@ async fn run_lan_sync_client_inner(
         .build()
         .map_err(|e| format!("Failed creating HTTP client: {e}"))?;
 
+    // The phone's explicit sync request: the PC rebuilds its snapshot with
+    // current stats/lyrics and answers with the WAN endpoint, if it has one.
+    // Best-effort: older PCs without the route still serve /manifest normally.
+    if let Ok(ack) = client
+        .post(format!("{base_url}/sync-request"))
+        .header(AUTHORIZATION, format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body("{}")
+        .send()
+        .await
+    {
+        if ack.status().is_success() {
+            if let Ok(bytes) = ack.bytes().await {
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    if let Some(wan_url) = value.get("wanUrl").and_then(|v| v.as_str()) {
+                        if let Err(err) = crate::sync::pairing_store::learn_remote_url(db, wan_url)
+                        {
+                            log::warn!(
+                                "[SyncClient] Could not remember the PC's WAN endpoint: {err}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    check_cancelled(cancel_flag)?;
     let manifest_url = format!("{base_url}/manifest");
-    let mut resp = client
+    let mut resp = match client
         .get(&manifest_url)
         .header(AUTHORIZATION, format!("Bearer {token}"))
         .send()
         .await
-        .map_err(|e| format!("Failed connecting to sync server {manifest_url}: {e}"))?;
+    {
+        Ok(resp) => resp,
+        Err(err) => {
+            // Outside the LAN: retry the same request on the public endpoint the
+            // PC advertised during an earlier sync.
+            let fallback = crate::sync::pairing_store::load_pairing(db)
+                .ok()
+                .flatten()
+                .and_then(|pairing| pairing.remote_url)
+                .filter(|remote| *remote != base_url);
+            match fallback {
+                Some(remote) => {
+                    base_url = remote;
+                    client
+                        .get(format!("{base_url}/manifest"))
+                        .header(AUTHORIZATION, format!("Bearer {token}"))
+                        .send()
+                        .await
+                        .map_err(|e| format!("Failed connecting to sync server {base_url}: {e}"))?
+                }
+                None => {
+                    return Err(format!(
+                        "Failed connecting to sync server {manifest_url}: {err}"
+                    ))
+                }
+            }
+        }
+    };
 
     if !resp.status().is_success() {
         return Err(format!(
@@ -527,6 +684,17 @@ async fn run_lan_sync_client_inner(
         ));
     }
 
+    // An empty manifest (fresh/corrupt PC library, all folders hidden) would
+    // prune the whole mirror. Refuse instead of destroying local music.
+    let local_index = load_local_sync_index(&mirror_root);
+    if manifest.tracks.is_empty()
+        && !(local_index.entries.is_empty() && local_index.lyrics.is_empty())
+    {
+        return Err(
+            "El PC envió un manifiesto vacío; se conserva la música ya sincronizada".to_string(),
+        );
+    }
+
     check_cancelled(cancel_flag)?;
 
     emit_sync_progress(
@@ -541,7 +709,7 @@ async fn run_lan_sync_client_inner(
 
     let mut index_guard = SyncIndexGuard {
         mirror_root: &mirror_root,
-        index: load_local_sync_index(&mirror_root),
+        index: local_index,
         dirty: false,
     };
     let mut expected_paths: HashSet<PathBuf> = HashSet::with_capacity(manifest.tracks.len());
@@ -1024,7 +1192,9 @@ async fn download_file_resumable<F: FnMut(u64)>(
                         && compute_partial_sha256(&tmp_path).ok().as_deref()
                             == Some(entry.sha256_partial.as_str())
                 } else {
-                    true
+                    // The transcode may differ between runs; only accept a resumed
+                    // temp file whose size is the one the manifest advertises.
+                    entry.served_size.is_none_or(|size| attempt_resume == size)
                 };
                 if hash_matches {
                     fs::rename(&tmp_path, dest).map_err(|e| {
@@ -1115,6 +1285,29 @@ async fn download_file_resumable<F: FnMut(u64)>(
                     "Checksum mismatch for {} after download",
                     entry.serve_rel_path
                 ));
+            }
+        } else if let Some(expected_size) = entry.served_size {
+            // Compact: a stale or differently-transcoded .sync.tmp concatenated via
+            // Range would otherwise be renamed into place unverified.
+            if written_this_attempt != expected_size {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!(
+                    "Size mismatch for {}: expected {} bytes, got {}",
+                    entry.serve_rel_path, expected_size, written_this_attempt
+                ));
+            }
+            if let Some(expected_hash) = entry.served_sha256_partial.as_deref() {
+                let actual_hash = compute_partial_sha256(&tmp_path).map_err(|e| {
+                    let _ = fs::remove_file(&tmp_path);
+                    format!("Failed verifying downloaded {}: {e}", entry.serve_rel_path)
+                })?;
+                if actual_hash != expected_hash {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(format!(
+                        "Checksum mismatch for {} after download",
+                        entry.serve_rel_path
+                    ));
+                }
             }
         }
 

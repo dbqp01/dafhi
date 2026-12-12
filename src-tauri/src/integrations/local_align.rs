@@ -138,6 +138,10 @@ const MAX_DP_CELLS: usize = 4_000_000;
 const REPAIR_COVERAGE: f32 = 0.55;
 /// Auto escalates to Studio when Turbo anchors less than this share of words.
 const AUTO_UPGRADE_COVERAGE: f32 = 0.80;
+/// An existing lyric anchored this well (and with no whole line missing) is
+/// already timed: vocal separation and Whisper only pay for themselves on the
+/// songs the CTC aligner could not follow on the mix.
+const REFERENCE_FULL_COVERAGE: f32 = 0.80;
 /// A chorus repeats in the audio; Whisper's loops repeat far more. Keep a
 /// plausible run of identical lines and drop the rest.
 const MAX_WHISPER_LINE_REPEATS: usize = 8;
@@ -721,9 +725,13 @@ pub fn status(app_data: &Path, plan: LocalSyncPlan, selected_model: &str) -> Loc
     }
 }
 
-/// Ask the running download to stop at the next chunk.
+/// Ask the running download or alignment pass to stop at the next chunk.
 pub fn request_cancel() {
     CANCEL.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn is_cancelled() -> bool {
+    CANCEL.load(Ordering::SeqCst)
 }
 
 /// Download the wav2vec2 aligner once and return its directory.
@@ -1317,6 +1325,8 @@ pub fn align_track(
     repair: bool,
 ) -> Result<AlignOutput, String> {
     let _active = AnalysisGuard::new();
+    // Each alignment starts with a clean flag; a running download resets its own.
+    CANCEL.store(false, Ordering::SeqCst);
     let plan = if plan == LocalSyncPlan::Auto {
         LocalSyncPlan::Basic
     } else {
@@ -1334,6 +1344,9 @@ pub fn align_track(
         let whisper_root =
             whisper_root.ok_or("El motor Whisper no está instalado. Descárgalo en Letras.")?;
         let samples = alignment_samples(track, root, Some(whisper_root))?;
+        if is_cancelled() {
+            return Err("Sincronización cancelada.".to_string());
+        }
         let model_file = if whisper_model.is_empty() {
             WHISPER_MODEL_FILE
         } else {
@@ -1354,6 +1367,9 @@ pub fn align_track(
         // Whisper writes the text; wav2vec2 then gives every word its frames.
         // Whisper hears quiet line openings the CTC model skips, so it may pull
         // a whole line earlier; its token timings also fill missing characters.
+        if is_cancelled() {
+            return Err("Sincronización cancelada.".to_string());
+        }
         let mut anchors = wav2vec2::align(root, &samples, &lines)?;
         let whispered = anchor(&tokens, &whisper_words);
         trust_whisper_line_starts(&lines, &mut anchors, &whispered);
@@ -1376,10 +1392,46 @@ pub fn align_track(
 
     // Every level knows the text, so force-align it instead of recognizing and
     // matching: wav2vec2 gives every word its exact frames, including repeated
-    // outros where recognizers lose their place.
-    let samples = alignment_samples(track, root, whisper_root)?;
-    let mut anchors = wav2vec2::align(root, &samples, &lines)?;
+    // outros where recognizers lose their place. Start on the mix: separation
+    // and Whisper only pay for themselves when the CTC pass lost words.
+    let started = std::time::Instant::now();
+    let mix = decode_16k_mono(&track.path)?;
+    log::info!("[align] decode mix {:.2}s", started.elapsed().as_secs_f32());
+    if is_cancelled() {
+        return Err("Sincronización cancelada.".to_string());
+    }
+    let started = std::time::Instant::now();
+    let mut anchors = wav2vec2::align(root, &mix, &lines)?;
+    log::info!(
+        "[align] wav2vec2 mix {:.2}s",
+        started.elapsed().as_secs_f32()
+    );
     let mut quality = coverage(&anchors);
+    // A timed LRC already says where every line starts; separation would only
+    // spend minutes re-deciding something the reference knows.
+    let has_line_times = lines.iter().any(|line| line.start_ms.is_some());
+    let full = plan != LocalSyncPlan::Lite
+        && whisper_root.is_some()
+        && !has_line_times
+        && needs_full_reference_pass(quality, has_alignment_hole(&anchors, &lines));
+    let samples = if full {
+        let started = std::time::Instant::now();
+        let samples = alignment_samples(track, root, whisper_root)?;
+        log::info!("[align] separator {:.2}s", started.elapsed().as_secs_f32());
+        if is_cancelled() {
+            return Err("Sincronización cancelada.".to_string());
+        }
+        let started = std::time::Instant::now();
+        anchors = wav2vec2::align(root, &samples, &lines)?;
+        log::info!(
+            "[align] wav2vec2 stem {:.2}s",
+            started.elapsed().as_secs_f32()
+        );
+        quality = coverage(&anchors);
+        Some(samples)
+    } else {
+        None
+    };
     // Repair never runs recognition: it re-aligns the same text without the
     // LRC line times, which rescues songs whose .lrc times are off.
     let mistimed = lines.iter().any(|line| line.start_ms.is_some())
@@ -1392,7 +1444,7 @@ pub fn align_track(
                 start_ms: None,
             })
             .collect();
-        if let Ok(mut extra) = wav2vec2::align(root, &samples, &untimed) {
+        if let Ok(mut extra) = wav2vec2::align(root, samples.as_deref().unwrap_or(&mix), &untimed) {
             drop_collapsed_anchors(&mut extra);
             merge_anchors(&mut anchors, extra);
         }
@@ -1400,21 +1452,24 @@ pub fn align_track(
     // The CTC model treats a quiet held syllable as blank and crams its words
     // before the next loud one. When Whisper hears a line starting well before
     // wav2vec2, trust that line; small disagreements keep the CTC timing.
-    if plan != LocalSyncPlan::Lite {
+    if let Some(samples) = samples.as_deref() {
         if let Some(whisper_root) = whisper_root {
             let model_file = if whisper_model.is_empty() {
                 WHISPER_MODEL_FILE
             } else {
                 whisper_model
             };
-            if let Ok((_, heard)) = transcribe_whisper(
+            let started = std::time::Instant::now();
+            let heard = transcribe_whisper(
                 whisper_root,
                 model_file,
-                &samples,
+                samples,
                 WHISPER_PROMPT,
                 None,
                 false,
-            ) {
+            );
+            log::info!("[align] whisper {:.2}s", started.elapsed().as_secs_f32());
+            if let Ok((_, heard)) = heard {
                 let tokens: Vec<String> = lines
                     .iter()
                     .flat_map(|line| line.tokens.iter().cloned())
@@ -1430,6 +1485,7 @@ pub fn align_track(
     retime_lead_outlier(&lines, &mut anchors);
     drop_collapsed_anchors(&mut anchors);
     drop_out_of_order(&mut anchors);
+    repair_mistimed_lines(&lines, &mut anchors);
     quality = coverage(&anchors);
     let lrc = render_anchored_lrc(&lines, &anchors)?;
     Ok(AlignOutput {
@@ -1883,21 +1939,40 @@ fn write_wav_16k_mono(path: &Path, samples: &[f32]) -> Result<(), String> {
 /// Split the reference into lines and tokens, keeping the LRC line times when
 /// the caller passed lines that correspond one-to-one with the text.
 fn reference_lines(reference: &str, timed: &[LyricsLine]) -> Vec<RefLine> {
-    let raw: Vec<&str> = reference.lines().collect();
-    let times = (raw.len() == timed.len()).then_some(timed);
-    raw.iter()
-        .enumerate()
-        .filter_map(|(index, line)| {
-            let tokens: Vec<String> = line
-                .split_whitespace()
-                .filter(|token| !normalize_word(token).is_empty())
-                .map(str::to_string)
-                .collect();
+    // The parsed lines are the authority when they exist: their text and their
+    // start times always stay paired. Joining the text and matching by index
+    // silently dropped every time whenever the LRC ended in empty lines.
+    if !timed.is_empty() {
+        let lines: Vec<RefLine> = timed
+            .iter()
+            .filter_map(|line| {
+                let tokens = tokens_of(&line.text);
+                (!tokens.is_empty()).then_some(RefLine {
+                    tokens,
+                    start_ms: Some(line.time_ms),
+                })
+            })
+            .collect();
+        if !lines.is_empty() {
+            return lines;
+        }
+    }
+    reference
+        .lines()
+        .filter_map(|line| {
+            let tokens = tokens_of(line);
             (!tokens.is_empty()).then_some(RefLine {
                 tokens,
-                start_ms: times.map(|lines| lines[index].time_ms),
+                start_ms: None,
             })
         })
+        .collect()
+}
+
+fn tokens_of(line: &str) -> Vec<String> {
+    line.split_whitespace()
+        .filter(|token| !normalize_word(token).is_empty())
+        .map(str::to_string)
         .collect()
 }
 
@@ -2188,9 +2263,99 @@ fn coverage(anchors: &[Option<Anchor>]) -> f32 {
     anchors.iter().filter(|anchor| anchor.is_some()).count() as f32 / anchors.len() as f32
 }
 
-/// A long unanchored stretch that starts a new lyric line: the model skipped a
-/// whole line even though it heard the surrounding ones, so a second pass may
-/// still recover it. Gaps inside one line are handled by interpolation alone.
+/// A known line start is a stronger signal than a CTC match on the mix. If a
+/// line's first word landed seconds away, or a word gap inside it spans most
+/// of the song, re-time that line between its LRC start and the next line.
+const SYNTH_LINE_START_TOLERANCE_MS: u64 = 2_500;
+const SYNTH_LINE_GAP_MS: u64 = 10_000;
+const SYNTH_LINE_MAX_SPAN_MS: u64 = 10_000;
+const SYNTH_LAST_LINE_MS: u64 = 4_000;
+
+fn repair_mistimed_lines(lines: &[RefLine], anchors: &mut [Option<Anchor>]) {
+    let mut at = 0;
+    for (index, line) in lines.iter().enumerate() {
+        let count = line.tokens.len();
+        let range = at..at + count;
+        at += count;
+        let Some(reference) = line.start_ms else {
+            continue;
+        };
+        let next = lines[index + 1..].iter().find_map(|line| line.start_ms);
+        let first = anchors[range.clone()]
+            .iter()
+            .flatten()
+            .next()
+            .map(|anchor| anchor.start_ms);
+        let last = anchors[range.clone()]
+            .iter()
+            .flatten()
+            .last()
+            .map(|anchor| anchor.end_ms);
+        let mut gap = 0;
+        let mut previous_end = None;
+        for anchor in anchors[range.clone()].iter().flatten() {
+            if let Some(previous_end) = previous_end {
+                gap = gap.max(anchor.start_ms.saturating_sub(previous_end));
+            }
+            previous_end = Some(anchor.end_ms);
+        }
+        let bad_start =
+            first.is_none_or(|actual| actual.abs_diff(reference) > SYNTH_LINE_START_TOLERANCE_MS);
+        let bad_end = last.is_some_and(|end| next.is_some_and(|next| end > next + 1_000));
+        if bad_start || bad_end || gap > SYNTH_LINE_GAP_MS {
+            synthesize_line(&line.tokens, reference, next, &mut anchors[range]);
+        }
+    }
+}
+
+fn synthesize_line(
+    tokens: &[String],
+    start_ms: u64,
+    next_ms: Option<u64>,
+    anchors: &mut [Option<Anchor>],
+) {
+    if tokens.is_empty() {
+        return;
+    }
+    let end_ms = next_ms
+        .filter(|next| *next > start_ms + 300)
+        .map(|next| next.min(start_ms + SYNTH_LINE_MAX_SPAN_MS))
+        .unwrap_or(start_ms + SYNTH_LAST_LINE_MS);
+    let span = end_ms.saturating_sub(start_ms);
+    let weights: Vec<u64> = tokens
+        .iter()
+        .map(|token| token.chars().count() as u64 + 1)
+        .collect();
+    let total: u64 = weights.iter().sum();
+    let mut cumulative = 0;
+    for (slot, weight) in anchors.iter_mut().zip(weights) {
+        let before = cumulative;
+        cumulative += weight;
+        let start = start_ms + span * before / total;
+        let end = (start_ms + span * cumulative / total).max(start + 1);
+        *slot = Some(Anchor {
+            start_ms: start,
+            end_ms: end,
+        });
+    }
+}
+
+/// Whether an existing lyric still needs the stem + Whisper pass. That pass
+/// exists for lines the CTC model lost on the mix; on a clean pass it would
+/// re-decode, separate and recognize an already well-timed song.
+fn needs_full_reference_pass(quality: f32, hole: bool) -> bool {
+    quality < REFERENCE_FULL_COVERAGE || hole
+}
+
+/// A gap this long inside one lyric line cannot be sung contiguously; the
+/// model jumped to another part of the song. Instrumental breaks between lines
+/// are excluded by the line-starts check below.
+const INLINE_HOLE_MS: u64 = 10_000;
+
+/// Whether the mix pass needs the stem + Whisper retry: low coverage or a hole
+/// — either a skipped whole line or an implausible gap inside one line. A
+/// timed reference skips this pass: its line times are trusted and bad lines
+/// are re-timed synthetically instead of separating the whole song.
 fn has_alignment_hole(anchors: &[Option<Anchor>], lines: &[RefLine]) -> bool {
     let mut line_starts = Vec::with_capacity(lines.len());
     let mut at = 0;
@@ -2209,10 +2374,18 @@ fn has_alignment_hole(anchors: &[Option<Anchor>], lines: &[RefLine]) -> bool {
             .as_ref()
             .expect("previous points at an anchor")
             .end_ms;
+        // A line start at `index` is a boundary too: the gap is between lines,
+        // not inside one. The old `< index` turned instrumental breaks into holes.
         let spans_line = line_starts
             .iter()
-            .any(|&start| start > previous && start < index);
-        if spans_line && anchor.start_ms.saturating_sub(previous_end) > REPAIR_HOLE_MS {
+            .any(|&start| start > previous && start <= index);
+        let gap = anchor.start_ms.saturating_sub(previous_end);
+        if !spans_line && gap > INLINE_HOLE_MS {
+            return true;
+        }
+        // An instrumental break between two fully anchored lines is not a hole.
+        let missing = anchors[previous + 1..index].iter().any(Option::is_none);
+        if missing && spans_line && gap > REPAIR_HOLE_MS {
             return true;
         }
         previous = index;
@@ -2419,6 +2592,105 @@ fn lrc_time(ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn well_anchored_reference_skips_the_full_pass() {
+        assert!(!needs_full_reference_pass(1.0, false));
+        assert!(!needs_full_reference_pass(REFERENCE_FULL_COVERAGE, false));
+        assert!(needs_full_reference_pass(0.79, false));
+        assert!(needs_full_reference_pass(1.0, true));
+    }
+
+    #[test]
+    fn instrumental_gap_is_not_a_missing_line() {
+        let lines = reference_lines("uno dos\ntres cuatro\ncinco seis", &[]);
+        let at = |start: u64| {
+            Some(Anchor {
+                start_ms: start,
+                end_ms: start + 300,
+            })
+        };
+        let mut anchors = vec![
+            at(10_000),
+            at(10_300),
+            at(12_000),
+            at(12_300),
+            at(30_000),
+            at(30_300),
+        ];
+        // The 18 s break is an instrumental; every word around it was timed.
+        assert!(!has_alignment_hole(&anchors, &lines));
+        // The middle line has no anchors at all: that is a real hole.
+        anchors[2] = None;
+        anchors[3] = None;
+        assert!(has_alignment_hole(&anchors, &lines));
+    }
+
+    #[test]
+    fn long_gap_inside_a_line_needs_the_full_pass() {
+        let lines = vec![RefLine {
+            tokens: vec![
+                "uno".to_string(),
+                "dos".to_string(),
+                "tres".to_string(),
+                "cuatro".to_string(),
+            ],
+            start_ms: None,
+        }];
+        let at = |start: u64| {
+            Some(Anchor {
+                start_ms: start,
+                end_ms: start + 300,
+            })
+        };
+        assert!(has_alignment_hole(
+            &[at(10_000), at(10_300), at(30_000), at(30_300)],
+            &lines
+        ));
+    }
+
+    #[test]
+    fn timed_lines_keep_their_starts_even_with_empty_entries() {
+        let timed = vec![
+            LyricsLine {
+                time_ms: 10_000,
+                text: "uno dos".to_string(),
+                words: Vec::new(),
+            },
+            LyricsLine {
+                time_ms: 12_000,
+                text: String::new(),
+                words: Vec::new(),
+            },
+            LyricsLine {
+                time_ms: 15_000,
+                text: "tres".to_string(),
+                words: Vec::new(),
+            },
+        ];
+        let lines = reference_lines("uno dos\ntres", &timed);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].start_ms, Some(10_000));
+        assert_eq!(lines[1].start_ms, Some(15_000));
+    }
+
+    #[test]
+    fn mistimed_line_is_retimed_from_the_reference() {
+        let lines = vec![RefLine {
+            tokens: vec!["uno".to_string(), "dos".to_string()],
+            start_ms: Some(10_000),
+        }];
+        let at = |start: u64| {
+            Some(Anchor {
+                start_ms: start,
+                end_ms: start + 300,
+            })
+        };
+        let mut anchors = vec![at(30_000), at(30_300)];
+        repair_mistimed_lines(&lines, &mut anchors);
+        assert_eq!(anchors[0].as_ref().unwrap().start_ms, 10_000);
+        assert!(anchors[1].as_ref().unwrap().end_ms <= 14_000);
+    }
 
     fn heard(words: &[(&str, f32, f32)]) -> Vec<TimedWord> {
         words

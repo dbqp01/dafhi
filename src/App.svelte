@@ -370,7 +370,12 @@
     {/if}
 
     {#if appStore.lyricsAligningPath}
-        <div class="analysis-pill" role="status" aria-live="polite">
+        <div
+            class="analysis-pill"
+            class:no-track={!appStore.playback.currentTrack}
+            role="status"
+            aria-live="polite"
+        >
             <span class="analysis-spinner" aria-hidden="true"></span>
             <span class="analysis-label">{analyzeLabel}</span>
             {#if analyzeSeconds > 0}
@@ -383,7 +388,12 @@
     {/if}
 
     {#if appStore.toastMessage}
-        <div class="toast-pill" role="status" aria-live="polite">
+        <div
+            class="toast-pill"
+            class:no-track={!appStore.playback.currentTrack}
+            role="status"
+            aria-live="polite"
+        >
             <span>{appStore.toastMessage}</span>
             {#if appStore.toastActionLabel}
                 <button class="toast-action" onclick={() => appStore.runToastAction()}>
@@ -510,24 +520,25 @@
         background: var(--color-danger-hover);
     }
 
+    /* Bottom-right card: legible over any content and clear of the transport. */
     .toast-pill {
         position: fixed;
-        left: 50%;
-        bottom: calc(var(--footer-height) + 14px);
-        transform: translateX(-50%);
+        right: 24px;
+        bottom: calc(var(--footer-height) + 16px);
         z-index: 260;
-        padding: 7px 15px;
-        border-radius: 999px;
+        max-width: min(400px, calc(100vw - 48px));
+        padding: 12px 16px;
+        border-radius: 14px;
         background: var(--bg-elevated);
         border: 1px solid var(--border-strong);
         color: var(--text-primary);
-        font-size: 12.5px;
+        font-size: 13.5px;
         font-weight: 500;
-        box-shadow: var(--shadow-md);
+        line-height: 1.45;
+        box-shadow: var(--shadow-lg);
         pointer-events: none;
-        /* The centering translate must ride through the entrance, not be reset. */
         animation: dp-toast-in 180ms var(--ease-out-quart) both;
-        display: inline-flex;
+        display: flex;
         align-items: center;
         gap: 10px;
     }
@@ -535,11 +546,7 @@
     @keyframes dp-toast-in {
         from {
             opacity: 0;
-            transform: translate3d(-50%, 10px, 0);
-        }
-        to {
-            opacity: 1;
-            transform: translate3d(-50%, 0, 0);
+            transform: translate3d(0, 10px, 0);
         }
     }
 
@@ -555,22 +562,21 @@
        claims a percentage because the backend does not report one yet. */
     .analysis-pill {
         position: fixed;
-        left: 50%;
-        bottom: calc(var(--footer-height) + 56px);
-        transform: translateX(-50%);
+        right: 24px;
+        bottom: calc(var(--footer-height) + 84px);
         z-index: 259;
-        display: inline-flex;
+        display: flex;
         align-items: center;
-        gap: 9px;
-        max-width: min(440px, calc(100vw - 32px));
-        padding: 8px 14px;
-        border-radius: 999px;
+        gap: 10px;
+        max-width: min(400px, calc(100vw - 48px));
+        padding: 12px 16px;
+        border-radius: 14px;
         background: var(--bg-elevated);
         border: 1px solid var(--border-strong);
-        color: var(--text-secondary);
-        font-size: 12.5px;
+        color: var(--text-primary);
+        font-size: 13px;
         font-weight: 500;
-        box-shadow: var(--shadow-md);
+        box-shadow: var(--shadow-lg);
         pointer-events: none;
         animation: analysis-in 200ms var(--ease-out-quart) both;
     }
@@ -621,7 +627,7 @@
     @keyframes analysis-in {
         from {
             opacity: 0;
-            transform: translate3d(-50%, 8px, 0);
+            transform: translate3d(0, 8px, 0);
         }
     }
 
@@ -644,17 +650,30 @@
 
     @media (max-width: 768px) {
         .analysis-pill {
+            left: 12px;
+            right: 12px;
+            max-width: none;
             bottom: calc(
-                var(--mobile-nav-height) + var(--mobile-mini-bar-height) + var(--safe-bottom) + 54px
+                var(--mobile-nav-height) + var(--mobile-mini-bar-height) + var(--safe-bottom) + 76px
             );
         }
 
         .toast-pill {
+            left: 12px;
+            right: 12px;
+            max-width: none;
             bottom: calc(
                 var(--mobile-nav-height) + var(--mobile-mini-bar-height) + var(--safe-bottom) + 12px
             );
-            max-width: calc(100vw - 32px);
-            text-align: center;
+        }
+
+        /* With no track there is no mini bar: don't reserve its height. */
+        .toast-pill.no-track {
+            bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 12px);
+        }
+
+        .analysis-pill.no-track {
+            bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 76px);
         }
     }
 
@@ -666,16 +685,29 @@
         z-index: 260;
         display: flex;
         align-items: center;
-        gap: 8px;
-        max-width: min(420px, calc(100vw - 32px));
-        padding: 7px 14px;
-        border-radius: 999px;
+        gap: 10px;
+        max-width: min(440px, calc(100vw - 32px));
+        padding: 11px 16px;
+        border-radius: 14px;
         background: var(--bg-elevated);
         border: 1px solid var(--border-strong);
-        color: var(--text-secondary);
-        font-size: 12.5px;
-        box-shadow: var(--shadow-md);
+        color: var(--text-primary);
+        font-size: 13px;
+        font-weight: 500;
+        line-height: 1.4;
+        box-shadow: var(--shadow-lg);
         pointer-events: none;
+    }
+
+    /* Below the mobile chrome instead of over the page title. */
+    @media (max-width: 768px) {
+        .index-banner {
+            top: calc(env(safe-area-inset-top, 0px) + 56px);
+            left: 12px;
+            right: 12px;
+            max-width: none;
+            transform: none;
+        }
     }
 
     .index-spinner {

@@ -139,7 +139,7 @@
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
     --mobile-nav-height: 58px;
-    --mobile-mini-bar-height: 76px;
+    --mobile-mini-bar-height: 64px;
     --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', sans-serif;
     --font-mono: 'Cascadia Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
     /* Editorial voice for Explore mastheads, hero titles and ranking numerals. */

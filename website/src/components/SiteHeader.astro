@@ -1,0 +1,33 @@
+---
+import AppLogo from './AppLogo.astro';
+
+const links = [
+    { href: '#biblioteca', label: 'Biblioteca' },
+    { href: '#sonido', label: 'Sonido' },
+    { href: '#letras', label: 'Letras' },
+    { href: '#sincronia', label: 'Sincronía' },
+    { href: '#temas', label: 'Temas' },
+    { href: '#extras', label: 'Extras' },
+];
+---
+
+<header class="nav">
+    <div class="wrap nav__bar">
+        <a class="skip-link" href="#top">Saltar al contenido</a>
+        <a class="nav__logo" href="#top" aria-label="Ciacco, inicio">
+            <AppLogo size={30} />
+        </a>
+        <nav class="nav__links" id="nav-menu" aria-label="Principal">
+            {links.map((link) => <a class="nav__link" href={link.href}>{link.label}</a>)}
+            <a class="btn btn--primary nav__sheet-cta" href="https://github.com/dbqp01/ciacco/releases/latest" target="_blank" rel="noreferrer noopener">Descargar Ciacco</a>
+        </nav>
+        <div class="nav__actions">
+            <a class="btn btn--ghost" href="https://github.com/dbqp01/ciacco" target="_blank" rel="noreferrer noopener">Ciacco en GitHub</a>
+            <a class="btn btn--primary" href="https://github.com/dbqp01/ciacco/releases/latest" target="_blank" rel="noreferrer noopener">Descargar Ciacco</a>
+        </div>
+        <button class="nav__toggle" type="button" aria-label="Abrir menú" aria-expanded="false" aria-controls="nav-menu" data-nav-toggle>
+            <span></span>
+            <span></span>
+        </button>
+    </div>
+</header>

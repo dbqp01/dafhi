@@ -321,7 +321,7 @@
                         <ListMusic size={15} />
                         <div class="pl-meta">
                             <div class="pl-name truncate">{bpl.name}</div>
-                            <div class="pl-count">{bpl.trackCount} {bpl.trackCount === 1 ? 'canción' : 'canciones'} · {bpl.folderName}</div>
+                            <div class="pl-count">{bpl.trackCount} {bpl.trackCount === 1 ? 'canción' : 'canciones'}, {bpl.folderName}</div>
                         </div>
                         <ChevronRight size={15} class="mobile-chevron" />
                     </div>
@@ -364,7 +364,7 @@
                     <p class="sub">
                         {#if selectedBackend}
                             {backendTracks.length}
-                            {backendTracks.length === 1 ? 'canción' : 'canciones'} · {selectedBackend
+                            {backendTracks.length === 1 ? 'canción' : 'canciones'}, {selectedBackend
                                 .folderName}
                         {:else}
                             {selectedTracks.length}
@@ -970,6 +970,39 @@
             overflow-x: clip;
         }
 
+        .sidebar-col .pane-head {
+            padding: 0 0 10px;
+        }
+
+        .sidebar-col .pane-kicker,
+        .detail-kicker {
+            display: none;
+        }
+
+        .sidebar-col .pane-title,
+        .detail-title h2 {
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+            line-height: 1.05;
+        }
+
+        .detail-title .sub {
+            font-size: 12.5px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+        }
+
+        .section-divider {
+            font-size: 12.5px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+            color: var(--text-secondary);
+        }
+
         .name-input,
         .create-btn {
             height: 44px;
@@ -1001,6 +1034,14 @@
             padding: 0 12px 16px;
         }
 
+        /* Empty copy joins the top-aligned start-screen language. */
+        .empty {
+            place-items: start stretch;
+            align-content: start;
+            padding: 20px 4px 0;
+            text-align: left;
+        }
+
         .mobile-back-bar {
             display: flex;
             align-items: center;
@@ -1029,6 +1070,16 @@
 
         .secondary-btn,
         .play-btn {
+            min-height: 44px;
+        }
+
+        /* Four controls don't fit one 296px row: wrap instead of clipping shuffle. */
+        .detail-actions {
+            flex-wrap: wrap;
+        }
+
+        .picker-search,
+        .add-track-btn {
             min-height: 44px;
         }
 

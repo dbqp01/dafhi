@@ -65,6 +65,61 @@ pub struct Track {
     pub replay_gain_album_peak: Option<f64>,
 }
 
+/// Scalar DSP features stored in `TrackAnalysis.FeaturesJson`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisFeatures {
+    pub spectral_centroid: f32,
+    pub spectral_rolloff: f32,
+    pub spectral_flux: f32,
+    pub zero_crossing_rate: f32,
+    pub rms_db: f32,
+    pub tempo_confidence: f32,
+    pub key_confidence: f32,
+    /// Milliseconds actually decoded (less than the track on sampled analysis).
+    pub analyzed_ms: u64,
+}
+
+/// Cached result of the local DSP analyzer, keyed by `AudioHash`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackAnalysis {
+    pub audio_hash: String,
+    pub track_path: String,
+    pub file_size: i64,
+    pub file_mtime: i64,
+    pub bpm: f32,
+    pub key_root: u8,
+    pub mode: String,
+    /// Note + mode, e.g. `"A minor"`.
+    pub key: String,
+    pub energy: f32,
+    pub valence: f32,
+    pub arousal: f32,
+    pub mood_label: String,
+    /// Where the mood came from: `"dsp"`, `"llm:qwen-8b"`, ...
+    pub mood_source: String,
+    pub mood_confidence: f32,
+    pub sampled: bool,
+    pub analyzer_version: u32,
+    pub analyzed_at: i64,
+    pub features: AnalysisFeatures,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimilarTrack {
+    pub track: Track,
+    pub score: f32,
+}
+
+pub fn key_label(key_root: u8, mode: &str) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    format!("{} {}", NAMES[(key_root % 12) as usize], mode)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Album {
@@ -548,6 +603,9 @@ pub struct AppSettings {
     /// written before this field existed default to 1 so updates do not onboard again.
     #[serde(default = "default_onboarding_version")]
     pub onboarding_version: u32,
+    /// Reopens the always-on-top floating player when Ciacco starts (desktop only).
+    #[serde(default)]
+    pub floating_player_enabled: bool,
 }
 
 fn default_onboarding_version() -> u32 {
@@ -606,6 +664,7 @@ impl Default for AppSettings {
             sync_port: default_sync_port(),
             sync_token: String::new(),
             onboarding_version: 0,
+            floating_player_enabled: false,
         }
     }
 }
@@ -670,6 +729,19 @@ pub struct SyncNowPlaying {
     pub updated_at: i64,
 }
 
+/// State of the best-effort WAN port mapping (UPnP / NAT-PMP / PCP) that keeps
+/// the sync server reachable outside the LAN while it runs.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncGatewayInfo {
+    pub available: bool,
+    pub url: Option<String>,
+    pub external_ip: Option<String>,
+    pub external_port: u16,
+    pub local_port: u16,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncServerInfo {
@@ -680,6 +752,26 @@ pub struct SyncServerInfo {
     pub profile: SyncProfile,
     pub track_count: usize,
     pub port: u16,
+    /// Public pairing URL once the router mapping is active.
+    #[serde(default)]
+    pub wan_url: Option<String>,
+    #[serde(default)]
+    pub wan_qr_svg: Option<String>,
+    #[serde(default)]
+    pub gateway: SyncGatewayInfo,
+}
+
+/// Remote transport request accepted by `POST /control` (phone -> PC).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncControlRequest {
+    pub action: String,
+    #[serde(default)]
+    pub position_ms: Option<u64>,
+    #[serde(default)]
+    pub volume: Option<f32>,
+    #[serde(default)]
+    pub serve_rel_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -87,10 +87,40 @@
         background: var(--accent-color-hover);
     }
 
+    .empty-cta:focus-visible {
+        outline: 2px solid var(--accent-ring);
+        outline-offset: 2px;
+    }
+
     @media (max-width: 768px) {
+        /* The phone reads it as a start screen, not a centered placeholder. */
+        .empty-state {
+            align-items: flex-start;
+            text-align: left;
+            gap: 10px;
+            padding: 32px 0;
+        }
+
+        .empty-title {
+            font-family: var(--font-display);
+            font-size: 22px;
+            font-weight: 500;
+            letter-spacing: -0.01em;
+        }
+
+        .empty-desc {
+            max-width: none;
+            font-size: 14px;
+        }
+
         .empty-cta {
-            min-height: 44px;
+            width: 100%;
+            min-height: 48px;
+            margin-top: 4px;
             padding: 10px 18px;
+            justify-content: center;
+            border-radius: 12px;
+            font-size: 13.5px;
         }
     }
 </style>

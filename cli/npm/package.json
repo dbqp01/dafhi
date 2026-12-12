@@ -1,0 +1,40 @@
+{
+  "name": "ciacco",
+  "version": "0.1.0",
+  "description": "CLI for the Ciacco music player: drive the desktop app from a terminal or an agent, with an MCP server included.",
+  "keywords": [
+    "ciacco",
+    "music",
+    "cli",
+    "mcp",
+    "player"
+  ],
+  "license": "MIT",
+  "author": "dbqp01",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dbqp01/ciacco.git"
+  },
+  "homepage": "https://github.com/dbqp01/ciacco/tree/master/cli",
+  "bin": {
+    "ciacco": "bin/ciacco.js"
+  },
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "bin/ciacco.js",
+    "bin/ciacco.exe",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "cargo build --release --manifest-path ../Cargo.toml",
+    "prepack": "node scripts/prepare.js"
+  }
+}

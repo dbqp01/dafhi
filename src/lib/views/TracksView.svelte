@@ -728,16 +728,37 @@
         }
 
         .hero {
-            padding: 20px var(--gutter) 14px;
+            padding: 16px var(--gutter) 12px;
+            gap: 6px;
+        }
+
+        .kicker {
+            display: none;
         }
 
         h1 {
-            font-size: 32px;
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+            line-height: 1.05;
         }
 
         .hero-row {
             margin-top: 10px;
             gap: 10px;
+        }
+
+        /* Empty library: the count "0 canciones" under the title is noise. */
+        .hero-row:not(:has(.play-btn)) {
+            display: none;
+        }
+
+        .empty {
+            justify-content: flex-start;
+            align-items: stretch;
+            padding: 0 var(--gutter);
+            text-align: left;
         }
 
         .meta {
@@ -752,7 +773,10 @@
 
         .meta-label,
         .meta-total {
-            font-size: 9.5px;
+            font-size: 11px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
         }
 
         .shuffle-btn {

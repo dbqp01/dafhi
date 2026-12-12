@@ -239,7 +239,7 @@
         padding: 0 8px;
         display: inline-flex;
         align-items: center;
-        border-radius: 999px;
+        border-radius: 5px;
         background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
         border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
         backdrop-filter: blur(6px);

@@ -1,0 +1,68 @@
+---
+import { tracks } from '../data/tracks.js';
+
+const initial = tracks[0];
+const wave = [34, 72, 48, 86, 58, 96, 40, 76, 52, 90, 62, 44, 80, 54, 98, 46, 70, 88, 50, 78, 60, 92, 42, 66];
+---
+
+<section class="hero hero--split" id="inicio" aria-labelledby="hero-h" data-enter>
+    <div class="wrap">
+        <div class="hero__grid hero-text">
+            <div class="hero__copy">
+                <h1 class="hero__title" id="hero-h" data-rise="1">Tu música, sin nube.</h1>
+                <p class="t-lead hero__lead" data-rise="2">
+                    Ciacco lee tu carpeta, ordena la biblioteca y la reproduce en tu equipo. En Windows y Android, sin cuentas ni anuncios.
+                </p>
+                <div class="btn-row" data-rise="3">
+                    <a class="btn btn--primary" href="https://github.com/dbqp01/ciacco/releases/latest" target="_blank" rel="noreferrer noopener">Descargar Ciacco</a>
+                    <a class="btn btn--ghost" href="#biblioteca">Ver la música</a>
+                </div>
+                <dl class="hero__facts" data-rise="4">
+                    <div>
+                        <dt>Plataformas</dt>
+                        <dd>Windows y Android</dd>
+                    </div>
+                    <div>
+                        <dt>Biblioteca</dt>
+                        <dd>Local, sin cuentas</dd>
+                    </div>
+                    <div>
+                        <dt>Versión</dt>
+                        <dd>4.5, código abierto</dd>
+                    </div>
+                </dl>
+            </div>
+
+            <div class="hero__visual" data-rise="2">
+                <figure class="shot hero__shot">
+                    <img
+                        src="/assets/shots/home-dark.webp"
+                        width="1200"
+                        height="800"
+                        alt="La ventana de Ciacco en tema oscuro: barra lateral, rejilla de álbumes y el reproductor abajo"
+                        fetchpriority="high"
+                        decoding="async"
+                    />
+                </figure>
+                <div class="hero__now" data-ui data-now aria-hidden="true">
+                    <div class="hero__now-head">
+                        <img class="hero__cover" src={initial.cover} alt="" width="42" height="42" data-now-cover />
+                        <div>
+                            <strong data-now-title>{initial.title}</strong>
+                            <small data-now-artist>{initial.artist}</small>
+                        </div>
+                        <span class="hero__now-tag">Sonando</span>
+                    </div>
+                    <div class="hero__wave">
+                        {wave.map((h) => <span style={`height:${h}%`}></span>)}
+                    </div>
+                    <div class="hero__now-foot">
+                        <span>1:43</span>
+                        <span class="hero__now-line">Reproduciendo en local</span>
+                        <span>3:39</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>

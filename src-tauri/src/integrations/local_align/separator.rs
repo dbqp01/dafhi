@@ -77,6 +77,9 @@ pub(super) fn separate_vocals(
 
     let mut start = 0usize;
     while start < padded_frames {
+        if super::is_cancelled() {
+            return Err("Sincronización cancelada.".to_string());
+        }
         let actual = CHUNK.min(padded_frames - start);
         chunk.fill(0.0);
         let source = &mixture[start * 2..(start + actual) * 2];

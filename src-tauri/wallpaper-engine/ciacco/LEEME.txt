@@ -1,0 +1,62 @@
+CIACCO — FONDO DE PANTALLA PARA WALLPAPER ENGINE
+================================================
+
+Esta carpeta contiene la escena "C de luz": la C de la marca hecha cinta con la
+portada adentro, girando como un disco mientras suena y volviendo a su sitio al
+pausar; el lockup de la app (la C + "iacco") que gira con la música, la ficha de la
+pista, la letra con la misma animación de SyncedLyrics (tinta que avanza palabra por
+palabra, resorte por letra) y los botones de PlaybackBar (halo de energía y anillo en
+cada golpe). Detrás, dos fondos a pantalla completa en WebGL2 elegibles desde
+el panel de Wallpaper Engine: Sinestesia (orbes bokeh + aurora líquida con los
+colores reales de la portada) y Rorschach (tinta metamórfica simétrica que muta
+continuamente con cada banda del audio). Ciacco actualiza el estado en vivo
+mientras reproduce en esta misma PC.
+
+INSTALAR
+1. Abrí Ciacco → Ajustes → Pantalla → "Wallpaper para Wallpaper Engine" → Instalar…
+2. Elegí una carpeta. Ciacco crea CiaccoWallpaper/ adentro con estos archivos y
+   recuerda la ruta para escribir el estado en vivo. La ruta vuelve a aparecer en
+   Ajustes aunque cierres y abras la app.
+
+IMPORTAR EN WALLPAPER ENGINE
+1. Abrí Wallpaper Engine → Editor → Crear wallpaper.
+2. Elegí "Web" (página web).
+3. En el selector, entrá a la carpeta CiaccoWallpaper y elegí index.html.
+4. Guardá y aplicá el wallpaper.
+
+CONTROLES
+- Click en la portada o en el botón central: play/pause.
+- Click o arrastre en la barra ondulada: buscar hacia atrás o adelante.
+- Click o arrastre sobre la banda de la C: el anillo también es un seek.
+- Anterior / siguiente y, si el ancho alcanza, silencio y volumen.
+- Click en una línea o palabra de la letra: salta a ese tiempo.
+Wallpaper Engine solo entrega click izquierdo sobre el escritorio; no hay rueda,
+teclado ni click derecho. Todos los controles son de puntero.
+
+AUDIO Y AJUSTES EN WALLPAPER ENGINE
+La carpeta incluye project.json con la grabación de audio activada y los ajustes
+nativos en el panel derecho de Wallpaper Engine: Fondo (Sinestesia / Rorschach),
+Intensidad de efectos, Velocidad de animación, Reactividad al audio, Límite de
+FPS, Movimiento con el mouse (desactivado por defecto), Desenfoque en letras y
+Espectro radial. Al aplicar el wallpaper aceptá el permiso "Audio recording"
+para que reaccione al audio del sistema.
+
+DATOS EN VIVO Y LETRA
+Con el wallpaper aplicado y Ciacco abierto, la escena lee ciacco-live.js y
+ciacco-lyrics.js, que Ciacco reescribe en esta carpeta. La ficha de la pista
+siempre llega por ahí; la letra se pide una vez por canción y se muestra alineada
+si existe. Los controles viajan por un canal local (solo 127.0.0.1) con un token
+nuevo en cada arranque.
+
+MEDIA INTEGRATION
+La portada y los metadatos pueden llegar también por la integración de medios de
+Wallpaper Engine (Windows 10 1809 o posterior). Activala en Wallpaper Engine →
+Ajustes → General. Si no está, Ciacco igual entrega título, ficha, letra y
+progreso, y la escena dibuja una portada generada.
+
+NOTAS
+- No hace falta servidor ni conexión: la escena es HTML, CSS y JS estáticos.
+- Si movés o reinstalás la carpeta del proyecto en WE, volvé a instalar desde
+  Ciacco para que el estado en vivo apunte a la carpeta nueva.
+- La ventana flotante y el wallpaper usan los mismos ajustes de letras: locales y,
+  si está activado, descarga online.

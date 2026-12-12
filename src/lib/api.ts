@@ -14,7 +14,9 @@ import type {
     DirectoryListing,
     DiscoveredSyncServer,
     EqSettings,
+    FloatingBounds,
     Folder,
+    Job,
     LibrarySnapshot,
     LocalAlignStatus,
     LocalSyncPlan,
@@ -23,12 +25,15 @@ import type {
     PlaybackProgress,
     PlaybackState,
     Playlist,
+    SimilarTrack,
     SyncNowPlaying,
     SyncPairing,
     SyncProfile,
+    SyncRemoteAction,
     SyncResult,
     SyncServerInfo,
     Track,
+    TrackAnalysis,
     UpdateInfo,
 } from './types';
 
@@ -146,6 +151,29 @@ export async function closeWindow(): Promise<void> {
     }
 }
 
+export async function openFloatingPlayerCmd(bounds?: FloatingBounds | null): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke('open_floating_player', { bounds: bounds ?? null });
+}
+
+export async function closeFloatingPlayerCmd(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke('close_floating_player');
+}
+
+export async function focusMainWindowCmd(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke('focus_main_window');
+}
+
+export async function auxPlayerControlCmd(
+    action: 'toggle' | 'play' | 'pause' | 'next' | 'previous' | 'seek',
+    positionMs?: number,
+): Promise<void> {
+    if (!isTauriRuntime()) return;
+    await invoke('aux_player_control', { action, positionMs: positionMs ?? null, volume: null });
+}
+
 // --- Library / Database IPC ---
 
 export async function addFolder(path: string): Promise<Folder> {
@@ -210,6 +238,38 @@ export async function pickFolder(): Promise<{ path: string | null; useModal: boo
 export async function indexLibrary(): Promise<number> {
     if (!isTauriRuntime()) return 0;
     return invoke<number>('index_library');
+}
+
+export async function analyzeTrackCmd(
+    trackId: number,
+    force = false,
+): Promise<TrackAnalysis> {
+    return invoke<TrackAnalysis>('analyze_track', { trackId, force });
+}
+
+export async function analyzeLibraryCmd(
+    limit?: number | null,
+    force = false,
+): Promise<string> {
+    return invoke<string>('analyze_library', { limit: limit ?? null, force });
+}
+
+export async function getTrackAnalysisCmd(trackId: number): Promise<TrackAnalysis | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<TrackAnalysis | null>('get_track_analysis', { trackId });
+}
+
+export async function findSimilarTracksCmd(
+    trackId: number,
+    limit = 20,
+): Promise<SimilarTrack[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<SimilarTrack[]>('find_similar_tracks', { trackId, limit });
+}
+
+export async function getJobCmd(jobId: string): Promise<Job | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<Job | null>('get_job', { jobId });
 }
 
 export async function getFoldersCmd(): Promise<Folder[]> {
@@ -367,6 +427,11 @@ export async function alignLyricsLocalCmd(
     });
 }
 
+export async function saveLyricsTimingCmd(track: Track, lrc: string): Promise<string> {
+    if (!isTauriRuntime()) throw new Error('Guardar la letra solo está disponible en la app.');
+    return invoke<string>('save_lyrics_timing', { track, lrc });
+}
+
 export async function localAlignStatusCmd(plan: LocalSyncPlan): Promise<LocalAlignStatus> {
     return invoke<LocalAlignStatus>('local_align_status', { plan });
 }
@@ -504,6 +569,15 @@ export async function revealInFolderCmd(path: string): Promise<void> {
     return invoke<void>('reveal_in_folder', { path });
 }
 
+export async function installedWallpaperTargetCmd(): Promise<string | null> {
+    return invoke<string | null>('installed_wallpaper_target');
+}
+
+export async function installWallpaperProjectCmd(destination: string): Promise<string> {
+    if (!isTauriRuntime()) return '';
+    return invoke<string>('install_wallpaper_project', { destination });
+}
+
 export async function updateTrayCmd(title: string | null, artist: string | null, playing: boolean): Promise<void> {
     return invoke<void>('update_tray', { title, artist, playing });
 }
@@ -568,6 +642,16 @@ export async function getLanSyncStatusCmd(): Promise<SyncServerInfo> {
             profile: 'original',
             trackCount: 0,
             port: 0,
+            wanUrl: null,
+            wanQrSvg: null,
+            gateway: {
+                available: false,
+                url: null,
+                externalIp: null,
+                externalPort: 0,
+                localPort: 0,
+                error: null,
+            },
         };
     }
     return invoke<SyncServerInfo>('get_lan_sync_status');
@@ -591,6 +675,26 @@ export async function startLanSyncClientCmd(
 export async function cancelLanSyncClientCmd(): Promise<void> {
     if (!isTauriRuntime()) return;
     return invoke<void>('cancel_lan_sync_client');
+}
+
+export async function sendLanSyncControlCmd(
+    action: SyncRemoteAction,
+    positionMs?: number | null,
+    volume?: number | null,
+    serveRelPath?: string | null,
+): Promise<void> {
+    if (!isTauriRuntime()) return;
+    return invoke<void>('send_lan_sync_control', {
+        action,
+        positionMs: positionMs ?? null,
+        volume: volume ?? null,
+        serveRelPath: serveRelPath ?? null,
+    });
+}
+
+export async function playOnPairedPcCmd(trackPath: string): Promise<void> {
+    if (!isTauriRuntime()) return;
+    return invoke<void>('play_on_paired_pc', { trackPath });
 }
 
 export async function saveSyncPairingCmd(

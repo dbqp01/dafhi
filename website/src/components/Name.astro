@@ -1,0 +1,22 @@
+---
+const letters = 'Ciacco'.split('');
+---
+
+<section class="name" id="nombre">
+    <div class="wrap name__inner">
+        <div class="name__copy">
+            <h2 class="section-title">El nombre viene del Infierno. La biblioteca, no.</h2>
+            <figure class="quote">
+                <blockquote lang="it">“Ciacco, il tuo affanno mi pesa sì, ch’a lagrimar mi ’nvita.”</blockquote>
+                <figcaption>
+                    <span class="quote__translation">Ciacco, tu angustia me pesa tanto que me invita a llorar.</span>
+                    <cite>Dante Alighieri, Infierno VI</cite>
+                </figcaption>
+            </figure>
+            <p class="lead">En el sexto círculo, Dante encuentra a un hombre llamado Ciacco. Habla poco y dice la verdad. Este reproductor toma el nombre en serio: sin ruido, sin cuentas y sin nube. Solo tu música, en tu máquina.</p>
+        </div>
+        <div class="name__word" aria-hidden="true" data-name-word>
+            {letters.map((letter) => <span class="name__letter">{letter}</span>)}
+        </div>
+    </div>
+</section>

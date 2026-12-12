@@ -9,8 +9,11 @@
         ListPlus,
         Minimize2,
         Minus,
+        MonitorSmartphone,
         MoreHorizontal,
+        Radio,
         SlidersHorizontal,
+        Smartphone,
         Square,
         Timer,
         X,
@@ -32,6 +35,7 @@
     import BloomCanvas from '../components/BloomCanvas.svelte';
     import CoverArt from '../components/CoverArt.svelte';
     import BlurredArt from '../components/BlurredArt.svelte';
+    import DeviceSessionsSheet from '../components/DeviceSessionsSheet.svelte';
     import LyricsMenu from '../components/LyricsMenu.svelte';
     import PlaybackBar from '../components/PlaybackBar.svelte';
     import PlayGlyph from '../components/PlayGlyph.svelte';
@@ -39,8 +43,10 @@
     import QueueDrawer from '../components/QueueDrawer.svelte';
     import SleepTimerPanel from '../components/SleepTimerPanel.svelte';
     import SyncedLyrics from '../components/SyncedLyrics.svelte';
+    import TrackAnalysisBadge from '../components/TrackAnalysisBadge.svelte';
     import { isAndroidUA } from '../mobile';
     import { appStore } from '../stores/app.svelte';
+    import { deviceSessions } from '../stores/devices.svelte';
     import type { NowPlayingTab, Track } from '../types';
 
     type Section = 'cover' | 'lyrics' | 'artist';
@@ -65,6 +71,7 @@
     const reduceMotion = new MediaQuery('(prefers-reduced-motion: reduce)');
 
     let mobileMode = $state<'music' | 'lyrics'>(appStore.nowPlayingTab === 'lyrics' ? 'lyrics' : 'music');
+    let deviceSheetOpen = $state(false);
     let moreSheetOpen = $state(false);
     let moreSubView = $state<'main' | 'timer'>('main');
     let morePlaylistsOpen = $state(false);
@@ -83,6 +90,10 @@
 
     // Android hardware back closes the options sheet or lyrics mode before returning.
     const viewBack = (): boolean => {
+        if (deviceSheetOpen) {
+            deviceSheetOpen = false;
+            return true;
+        }
         if (moreSheetOpen) {
             if (moreSubView === 'timer') {
                 moreSubView = 'main';
@@ -450,12 +461,35 @@
         return { albumCount: albums.size, trackCount: tracks.length };
     });
 
+    // Source plus how the timing was obtained, so "local file" never hides
+    // whether the lyric is word-, line- or not synced at all.
     let lyricsSourceLabel = $derived.by(() => {
         const lyr = appStore.lyrics;
-        if (!lyr || lyr.source === 'none') return 'Sin letra';
-        if (lyr.source === 'embedded') return 'Letra incrustada';
-        if (lyr.source === 'lrc') return 'Archivo .lrc local';
-        return 'LRCLIB';
+        if (!lyr || lyr.source === 'none' || (!lyr.text.trim() && lyr.lines.length === 0)) {
+            return 'Sin letra';
+        }
+        const source =
+            lyr.createdLyrics === true
+                ? 'Letra generada'
+                : lyr.source === 'embedded'
+                  ? 'Letra incrustada'
+                  : lyr.source === 'lrclib'
+                    ? 'LRCLIB'
+                    : 'Letra local';
+        if (!lyr.isSynced || lyr.lines.length === 0) return `${source} · sin sincronizar`;
+        if (lyr.hasWordTiming) return `${source} · por palabra`;
+        const heuristic =
+            appStore.settings.karaokeHeuristic &&
+            lyr.lines.some(
+                (line) => line.words.length > 0 && line.words.every((word) => word.synthetic),
+            );
+        return `${source} · por línea${heuristic ? ' · heurística' : ''}`;
+    });
+
+    let lyricsSourceTitle = $derived.by(() => {
+        const quality = appStore.lyrics?.alignmentQuality;
+        if (quality === null || quality === undefined) return lyricsSourceLabel;
+        return `${lyricsSourceLabel} · confianza ${Math.round(quality * 100)}%`;
     });
 
     let upNextStart = $derived((appStore.playback.queueIndex ?? -1) + 1);
@@ -567,6 +601,8 @@
             positionMs={appStore.playback.positionMs}
             isPlaying={isPlaying}
             levelLow={appStore.playback.levelLow}
+            sourceLabel={lyricsSourceLabel}
+            sourceTitle={lyricsSourceTitle}
             onSeek={(ms) => void appStore.seek(ms)}
             onRefresh={() => void appStore.fetchLyricsForTrack(track, true)}
         />
@@ -723,6 +759,19 @@
         {/if}
     </header>
 
+    {#if deviceSessions.resonance}
+        <div class="np-res-bar" role="status">
+            <Radio size={14} />
+            <span class="np-res-label">En resonancia</span>
+            <span class="np-res-members truncate">
+                Este equipo + {deviceSessions.resonance.devices.join(' + ')}
+            </span>
+            <button class="np-res-close" onclick={() => deviceSessions.stopResonance()}>
+                Cerrar
+            </button>
+        </div>
+    {/if}
+
     <div class="np-workspace">
         <main
             class="np-stage"
@@ -754,17 +803,37 @@
                         />
                         <div class="ml-meta">
                             <div class="ml-title truncate">{track.title || track.fileName}</div>
-                            <div class="ml-sub truncate">
-                                {formatTrackArtist(track)} · {lyricsSourceLabel}
-                            </div>
+                            <div class="ml-sub truncate">{formatTrackArtist(track)}</div>
                         </div>
                         <LyricsMenu {track} compact />
                     </div>
                     <div class="ml-body">{@render lyricsBlock()}</div>
                     <div class="ml-footer">
+                        <button
+                            class="ml-queue-btn"
+                            aria-label="A continuación"
+                            title="A continuación"
+                            onclick={() => {
+                                appStore.queueDrawerOpen = true;
+                            }}
+                        >
+                            <ListOrdered size={20} />
+                            {#if upNextTracks.length > 0}
+                                <span class="ml-queue-count tabular-num">{upNextTracks.length}</span>
+                            {/if}
+                        </button>
                         <div class="ml-progress" aria-hidden="true">
                             <div class="ml-progress-fill" style="transform: scaleX({progressRatio});"></div>
                         </div>
+                        <button
+                            class="ml-device-btn"
+                            class:is-live={Boolean(deviceSessions.resonance)}
+                            aria-label="Dispositivos"
+                            title="Dispositivos"
+                            onclick={() => (deviceSheetOpen = true)}
+                        >
+                            <Smartphone size={19} />
+                        </button>
                         <button
                             class="ml-play-btn accent-transition"
                             aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
@@ -863,6 +932,7 @@
                                         <span class="sc-quality tabular-num">{audioQualityLabel(track)}</span>
                                     {/if}
                                 </div>
+                                <TrackAnalysisBadge {track} />
                             </div>
 
                             <button
@@ -883,6 +953,25 @@
                         <div class="np-transport">
                             <PlaybackBar mode="now-playing" />
                         </div>
+
+                        {#if !wide.current}
+                            <div class="np-utility-row">
+                                <button
+                                    class="np-utility-btn"
+                                    onclick={() => {
+                                        appStore.queueDrawerOpen = true;
+                                    }}
+                                >
+                                    <ListOrdered size={17} />
+                                    <span>A continuación</span>
+                                    {#if upNextTracks.length > 0}
+                                        <span class="np-utility-count tabular-num"
+                                            >{upNextTracks.length}</span
+                                        >
+                                    {/if}
+                                </button>
+                            </div>
+                        {/if}
                     </div>
                 </div>
 
@@ -892,7 +981,15 @@
                             {@render tabBar(paneTabs, paneTab, (id) => selectPane(id as PaneTab), 'Paneles de reproducción')}
                             {#if paneTab === 'lyrics'}
                                 <div class="lyrics-pane-actions">
-                                    <span class="pane-note">{lyricsSourceLabel}</span>
+                                    <button
+                                        class="np-device-btn"
+                                        class:is-live={Boolean(deviceSessions.resonance)}
+                                        aria-label="Dispositivos"
+                                        title="Dispositivos"
+                                        onclick={() => (deviceSheetOpen = true)}
+                                    >
+                                        <MonitorSmartphone size={15} />
+                                    </button>
                                     {#if track}<LyricsMenu {track} />{/if}
                                 </div>
                             {/if}
@@ -933,25 +1030,10 @@
             {/if}
         </main>
 
-        {#if !wide.current && track}
-            <div class="mobile-queue-bar">
-                <button
-                    class="mobile-queue-pill"
-                    onclick={() => {
-                        appStore.queueDrawerOpen = true;
-                    }}
-                >
-                    <ListOrdered size={17} />
-                    <span>A continuación</span>
-                    {#if upNextTracks.length > 0}
-                        <span class="mq-count tabular-num">{upNextTracks.length}</span>
-                    {/if}
-                </button>
-            </div>
-        {/if}
-
         <QueueDrawer />
     </div>
+
+    <DeviceSessionsSheet open={deviceSheetOpen} onclose={() => (deviceSheetOpen = false)} />
 
     {#if moreSheetOpen && track}
         <div
@@ -1263,6 +1345,52 @@
         height: 100%;
         border-radius: 3px;
         background: var(--accent-color);
+    }
+
+    .np-res-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+        min-height: 34px;
+        padding: 0 16px;
+        border-bottom: 1px solid var(--border-subtle);
+        background: color-mix(in srgb, var(--accent-color) 9%, transparent);
+        color: var(--text-secondary);
+        font-size: 11.5px;
+    }
+
+    .np-res-label {
+        flex-shrink: 0;
+        font-family: var(--font-mono);
+        font-size: 9.5px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--accent-text);
+    }
+
+    .np-res-members {
+        flex: 1;
+        min-width: 0;
+        color: var(--text-primary);
+    }
+
+    .np-res-close {
+        flex-shrink: 0;
+        height: 24px;
+        padding: 0 8px;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+        color: var(--text-secondary);
+        font-size: 10.5px;
+        font-weight: 600;
+    }
+
+    .np-res-close:hover {
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+        background: var(--bg-hover);
     }
 
     /* Workspace */
@@ -1646,12 +1774,26 @@
         min-width: 0;
     }
 
-    .pane-note {
-        font-size: 12px;
+    .np-device-btn {
+        display: grid;
+        place-items: center;
+        width: 30px;
+        height: 30px;
+        flex-shrink: 0;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
         color: var(--text-secondary);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+    }
+
+    .np-device-btn:hover {
+        color: var(--text-primary);
+        border-color: var(--border-strong);
+        background: var(--bg-hover);
+    }
+
+    .np-device-btn.is-live {
+        color: var(--accent-text);
+        border-color: var(--accent-ring);
     }
 
     .pane-body {
@@ -1786,7 +1928,7 @@
         display: inline-grid;
         grid-template-columns: 1fr 1fr;
         padding: 3px;
-        border-radius: 999px;
+        border-radius: var(--radius-md);
         background: color-mix(in srgb, var(--text-primary) 9%, transparent);
         border: 1px solid var(--border-subtle);
     }
@@ -1797,7 +1939,7 @@
         bottom: 3px;
         left: 3px;
         width: calc(50% - 3px);
-        border-radius: 999px;
+        border-radius: 6px;
         background: var(--accent-color);
         transition: transform 240ms var(--ease-spring);
         z-index: 0;
@@ -1909,7 +2051,7 @@
         height: 100%;
         display: flex;
         flex-direction: column;
-        padding: 4px 20px calc(74px + var(--safe-bottom));
+        padding: 4px 20px calc(14px + var(--safe-bottom));
         min-height: 0;
     }
 
@@ -1952,6 +2094,68 @@
         flex-shrink: 0;
     }
 
+    .ml-queue-btn {
+        position: relative;
+        width: 44px;
+        height: 44px;
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        border-radius: 10px;
+        color: var(--text-secondary);
+    }
+
+    .ml-queue-btn:hover {
+        background: var(--bg-hover);
+        color: var(--text-primary);
+    }
+
+    .ml-device-btn {
+        position: relative;
+        width: 44px;
+        height: 44px;
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        border-radius: 10px;
+        color: var(--text-secondary);
+    }
+
+    .ml-device-btn:hover {
+        background: var(--bg-hover);
+        color: var(--text-primary);
+    }
+
+    .ml-device-btn.is-live {
+        color: var(--accent-text);
+    }
+
+    .ml-device-btn.is-live::after {
+        content: '';
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2px;
+        background: var(--accent-color);
+    }
+
+    .ml-queue-count {
+        position: absolute;
+        top: 3px;
+        right: 1px;
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        display: grid;
+        place-items: center;
+        border-radius: 5px;
+        background: var(--bg-elevated);
+        color: var(--text-secondary);
+        font-size: 9.5px;
+    }
+
     .ml-progress {
         flex: 1;
         height: 3px;
@@ -1985,50 +2189,43 @@
         transform: scale(0.92);
     }
 
-    /* Clean floating "A continuación" pill on mobile with gradient fade scrim */
-    .mobile-queue-bar {
-        position: absolute;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        padding: 28px 16px calc(12px + var(--safe-bottom));
-        background: linear-gradient(
-            to top,
-            var(--bg-primary) 42%,
-            color-mix(in srgb, var(--bg-primary) 72%, transparent) 72%,
-            transparent 100%
-        );
-        display: flex;
-        justify-content: center;
-        pointer-events: none;
-        z-index: 15;
+    /* Integrated "A continuación" row on mobile: part of the player, not a floating pill. */
+    .np-utility-row {
+        margin-top: -2px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border-subtle);
+        animation: dp-rise-in 540ms var(--ease-out-quart) 340ms backwards;
     }
 
-    .mobile-queue-pill {
-        pointer-events: auto;
-        display: inline-flex;
+    .np-utility-btn {
+        width: 100%;
+        height: 40px;
+        display: flex;
         align-items: center;
         gap: 8px;
-        height: 44px;
-        padding: 0 20px;
-        border-radius: 999px;
-        background: color-mix(in srgb, var(--bg-primary) 82%, var(--text-primary) 10%);
-        border: 1px solid var(--border-strong);
-        color: var(--text-primary);
-        font-size: 13px;
-        font-weight: 600;
-        box-shadow: var(--shadow-md);
-        transition: transform var(--dur-fast) var(--ease-spring), background-color var(--dur-fast) ease;
-    }
-
-    .mobile-queue-pill:active {
-        transform: scale(0.94);
-    }
-
-    .mq-count {
-        font-size: 12px;
+        padding: 0 4px;
+        border-radius: 8px;
         color: var(--text-secondary);
-        padding-left: 2px;
+        font-size: 13px;
+        font-weight: 500;
+        text-align: left;
+    }
+
+    .np-utility-btn:hover {
+        color: var(--text-primary);
+    }
+
+    .np-utility-count {
+        margin-left: auto;
+        min-width: 20px;
+        height: 20px;
+        padding: 0 6px;
+        display: grid;
+        place-items: center;
+        border-radius: 5px;
+        background: var(--bg-hover);
+        color: var(--text-muted);
+        font-size: 11px;
     }
 
     /* Pure-black monochrome options & sleep timer sheet */

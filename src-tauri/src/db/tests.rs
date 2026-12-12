@@ -14,7 +14,10 @@ use crate::db::{
     migrate_legacy_layout_with_music, Database, Indexer, DB_FILE, LEGACY_APP_DIR,
     LEGACY_DAFHI_APP_DIR, LEGACY_DAFHI_DB_FILE, LEGACY_DB_FILE,
 };
-use crate::models::{BloomIntensity, LocalSyncPlan, ReplayGainMode, SyncProfile, SyncTrackStats};
+use crate::models::{
+    AnalysisFeatures, BloomIntensity, LocalSyncPlan, ReplayGainMode, SyncProfile, SyncTrackStats,
+    TrackAnalysis,
+};
 
 fn unique_temp_dir(label: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -51,6 +54,8 @@ fn initializes_legacy_schema_version_14_and_all_tables() {
             "TrackStatistic",
             "PlaylistSession",
             "PlaylistSessionTrack",
+            "Lyrics",
+            "TrackAnalysis",
         ];
 
         for table in expected_tables {
@@ -128,6 +133,7 @@ fn opens_legacy_v12_database_adds_columns_keeps_rows_and_bumps_version() {
             "ReplayGainAlbumGain",
             "ReplayGainAlbumPeak",
             "ArtistsKey",
+            "AudioHash",
         ] {
             assert!(
                 table_has_column(&conn, "Track", column),
@@ -1376,6 +1382,197 @@ fn keeps_tracks_of_missing_folder_and_restores_stats_on_reinsert() {
     assert_eq!(tracks.len(), 1);
     assert_eq!(tracks[0].love, 1);
     assert_eq!(tracks[0].play_count, 1);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn audio_hash_follows_the_recording_and_keeps_its_app_private_lyrics() {
+    let tmp = unique_temp_dir("audio_hash");
+    let music_dir = tmp.join("Music");
+    fs::create_dir_all(&music_dir).expect("create music dir");
+    let wav_path = music_dir.join("hash.wav");
+    write_minimal_wav(&wav_path);
+
+    let db = Database::open_at(tmp.clone()).expect("open db");
+    db.add_folder(&music_dir.to_string_lossy())
+        .expect("add folder");
+    Indexer::new().index_all_sync(&db).expect("index");
+
+    let track = db.get_tracks(None).expect("tracks").remove(0);
+    let hash = db
+        .get_audio_hash(track.id)
+        .expect("hash")
+        .expect("indexer computed the audio hash");
+    assert_eq!(
+        hash,
+        crate::sync::manifest::compute_partial_sha256(&wav_path).expect("expected hash")
+    );
+
+    // Rows indexed before v16 have no hash; the background backfill restores it.
+    {
+        let conn = db.lock_conn().expect("lock");
+        conn.execute("UPDATE Track SET AudioHash = NULL", [])
+            .expect("clear hash");
+    }
+    assert_eq!(db.backfill_audio_hashes().expect("backfill"), 1);
+    assert_eq!(
+        db.get_audio_hash(track.id).expect("hash").as_deref(),
+        Some(hash.as_str())
+    );
+
+    db.save_app_lyrics(
+        &hash,
+        &wav_path.to_string_lossy(),
+        "[00:01.00]Hola\n",
+        "lrclib",
+    )
+    .expect("save lyrics");
+
+    // Moving the file to another folder changes the path but not the recording:
+    // the hash and its lyrics must still resolve.
+    let moved_dir = tmp.join("Renamed");
+    fs::create_dir_all(&moved_dir).expect("create renamed dir");
+    let moved = moved_dir.join("hash.wav");
+    fs::rename(&wav_path, &moved).expect("move file");
+    {
+        let conn = db.lock_conn().expect("lock");
+        conn.execute(
+            "UPDATE Track SET Path = ?1, SafePath = ?2 WHERE TrackID = ?3",
+            params![
+                moved.to_string_lossy(),
+                safe_path(&moved.to_string_lossy()),
+                track.id
+            ],
+        )
+        .expect("repoint track");
+    }
+
+    let stored = db
+        .get_app_lyrics(&hash)
+        .expect("app lyrics")
+        .expect("lyrics survive the rename");
+    assert_eq!(stored.lrc, "[00:01.00]Hola\n");
+    assert_eq!(stored.source, "lrclib");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn backfill_audio_hashes_does_not_retry_unreadable_paths() {
+    let tmp = unique_temp_dir("audio_hash_missing");
+    let missing = tmp.join("missing.wav");
+
+    let db = Database::open_at(tmp.clone()).expect("open db");
+    {
+        let conn = db.lock_conn().expect("lock");
+        conn.execute(
+            "INSERT INTO Track (Path, SafePath, FileName, TrackTitle, AudioHash)
+             VALUES (?1, ?2, 'missing.wav', 'Missing', NULL)",
+            params![
+                missing.to_string_lossy(),
+                safe_path(&missing.to_string_lossy())
+            ],
+        )
+        .expect("insert missing track");
+    }
+
+    // The failed read stamps '' and the row must not come back in the next batch.
+    assert_eq!(db.backfill_audio_hashes().expect("backfill"), 0);
+    let hash: Option<String> = {
+        let conn = db.lock_conn().expect("lock");
+        conn.query_row(
+            "SELECT AudioHash FROM Track WHERE FileName = 'missing.wav'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("read hash")
+    };
+    assert_eq!(hash.as_deref(), Some(""));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn stores_analyses_by_hash_and_ranks_similar_tracks() {
+    let tmp = unique_temp_dir("analysis");
+    let music_dir = tmp.join("Music");
+    fs::create_dir_all(&music_dir).expect("create music dir");
+    write_minimal_wav(&music_dir.join("a.wav"));
+    write_minimal_wav(&music_dir.join("b.wav"));
+
+    let db = Database::open_at(tmp.clone()).expect("open db");
+    db.add_folder(&music_dir.to_string_lossy())
+        .expect("add folder");
+    Indexer::new().index_all_sync(&db).expect("index");
+    let tracks = db.get_tracks(None).expect("tracks");
+    assert_eq!(tracks.len(), 2);
+    let a = tracks
+        .iter()
+        .find(|track| track.file_name == "a.wav")
+        .expect("a.wav");
+    let b = tracks
+        .iter()
+        .find(|track| track.file_name == "b.wav")
+        .expect("b.wav");
+    db.set_audio_hash(a.id, "hash-a").expect("hash a");
+    db.set_audio_hash(b.id, "hash-b").expect("hash b");
+
+    let analysis = TrackAnalysis {
+        audio_hash: "hash-a".into(),
+        track_path: a.path.clone(),
+        file_size: a.file_size as i64,
+        file_mtime: 1,
+        bpm: 92.0,
+        key_root: 9,
+        mode: "minor".into(),
+        key: "A minor".into(),
+        energy: 0.31,
+        valence: 0.42,
+        arousal: 0.5,
+        mood_label: "melancólico".into(),
+        mood_source: "dsp".into(),
+        mood_confidence: 0.4,
+        sampled: false,
+        analyzer_version: 1,
+        analyzed_at: 123,
+        features: AnalysisFeatures {
+            spectral_centroid: 800.0,
+            ..Default::default()
+        },
+    };
+    db.save_track_analysis(&analysis).expect("save analysis");
+    let loaded = db
+        .get_track_analysis("hash-a")
+        .expect("load")
+        .expect("analysis");
+    assert_eq!(loaded.key, "A minor");
+    assert_eq!(loaded.mood_label, "melancólico");
+    assert_eq!(loaded.features.spectral_centroid, 800.0);
+    assert!(db.get_track_analysis("missing").expect("missing").is_none());
+
+    let mut updated = analysis.clone();
+    updated.bpm = 120.0;
+    updated.mood_label = "alegre".into();
+    db.save_track_analysis(&updated).expect("update analysis");
+    assert_eq!(
+        db.get_track_analysis("hash-a")
+            .expect("reload")
+            .unwrap()
+            .bpm,
+        120.0
+    );
+
+    let mut second = updated.clone();
+    second.audio_hash = "hash-b".into();
+    second.track_path = b.path.clone();
+    db.save_track_analysis(&second)
+        .expect("save second analysis");
+
+    let similar = db.find_similar_tracks(a.id, 10).expect("similar");
+    assert_eq!(similar.len(), 1);
+    assert_eq!(similar[0].track.id, b.id);
+    assert!(similar[0].score > 0.0);
 
     let _ = fs::remove_dir_all(&tmp);
 }

@@ -197,12 +197,13 @@
 
     onMount(() => {
         void appStore.refreshLocalAlignStatus();
-        const timer = setInterval(() => {
-            const state = appStore.localAlignStatus?.state;
-            if (state === 'downloading' || state === 'extracting') {
-                void appStore.refreshLocalAlignStatus();
-            }
-        }, 700);
+    });
+
+    // Poll progress only while a model is actually downloading or extracting.
+    $effect(() => {
+        const state = appStore.localAlignStatus?.state;
+        if (state !== 'downloading' && state !== 'extracting') return;
+        const timer = setInterval(() => void appStore.refreshLocalAlignStatus(), 700);
         return () => clearInterval(timer);
     });
 
@@ -1651,6 +1652,35 @@
     @media (max-width: 640px) {
         .sync-view {
             padding: 18px 16px 40px;
+        }
+
+        .kicker {
+            display: none;
+        }
+
+        h1 {
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+        }
+
+        .status-label,
+        .engine-profile,
+        .fact-label,
+        .tech summary {
+            font-size: 12px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+        }
+
+        .group-head h2 {
+            font-size: 12.5px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+            color: var(--text-secondary);
         }
 
         .engine-row,

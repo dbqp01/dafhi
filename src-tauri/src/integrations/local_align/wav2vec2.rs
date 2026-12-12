@@ -81,6 +81,9 @@ pub(super) fn align(
                 line_starts.push(total);
             }
             for (first_line, next_line) in groups {
+                if super::is_cancelled() {
+                    return Err("Sincronización cancelada.".to_string());
+                }
                 let token_range = line_starts[first_line]..line_starts[next_line];
                 if let Some((start_s, end_s)) =
                     line_window(lines, first_line, next_line, duration_s)
@@ -256,6 +259,9 @@ fn align_full(
     let mut classes = 0usize;
     let mut start = 0.0f32;
     loop {
+        if super::is_cancelled() {
+            return Err("Sincronización cancelada.".to_string());
+        }
         let end = (start + FIXED_WINDOW_SECONDS).min(duration_s);
         let first = ((start * SAMPLE_RATE) as usize).min(samples.len());
         let last = ((end * SAMPLE_RATE) as usize).min(samples.len());

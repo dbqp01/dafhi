@@ -467,7 +467,7 @@ async fn localhost_e2e_sync_range_resume_cancellation_and_incremental_prune() {
         .as_deref()
         .is_some_and(|u| u.starts_with("ciacco-sync://")));
 
-    assert!(server.info().qr_svg.as_deref().unwrap().contains("<svg"));
+    assert!(server.info().qr_svg.as_deref().unwrap().starts_with("<svg"));
     assert_eq!(server.info().track_count, 2);
 
     // Verify auth, protocol version & path traversal rejection directly via HTTP
@@ -705,7 +705,7 @@ async fn sync_reenables_hidden_mirror_folder_and_saves_index_on_mid_sync_cancel(
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let server_task = tokio::spawn(async move {
-        for _ in 0..3 {
+        for _ in 0..4 {
             let Ok((mut sock, _)) = listener.accept().await else {
                 break;
             };
@@ -713,7 +713,15 @@ async fn sync_reenables_hidden_mirror_folder_and_saves_index_on_mid_sync_cancel(
             let n = sock.read(&mut buf).await.unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]);
             let first_line = req.lines().next().unwrap_or("");
-            if first_line.starts_with("GET /manifest ") {
+            if first_line.starts_with("POST /sync-request ") {
+                let ack = br#"{"ready":true}"#;
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    ack.len()
+                );
+                let _ = sock.write_all(hdr.as_bytes()).await;
+                let _ = sock.write_all(ack).await;
+            } else if first_line.starts_with("GET /manifest ") {
                 let hdr = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     manifest_json.len()

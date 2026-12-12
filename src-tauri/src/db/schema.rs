@@ -9,13 +9,17 @@ use crate::db::DbResult;
 
 pub const LEGACY_SCHEMA_VERSION: i32 = 14;
 /// Schema version this build writes. Bump it with a `POST_LEGACY_MIGRATIONS` step.
-pub const CURRENT_SCHEMA_VERSION: i32 = 15;
+pub const CURRENT_SCHEMA_VERSION: i32 = 17;
 pub const COLUMN_VALUE_DELIMITER: char = ';';
 
 pub(crate) type SchemaMigration = (i32, fn(&Connection) -> DbResult<()>);
 
 /// Ordered, once-only steps for versions above 14.
-const POST_LEGACY_MIGRATIONS: &[SchemaMigration] = &[(15, add_track_statistic_new_rating)];
+const POST_LEGACY_MIGRATIONS: &[SchemaMigration] = &[
+    (15, add_track_statistic_new_rating),
+    (16, add_audio_hash_and_lyrics_store),
+    (17, add_track_analysis),
+];
 
 /// Tracks the exact half-star rating (0..10); `Rating` only holds whole stars, so a
 /// restored track used to round 4.5 stars up to 5.
@@ -25,6 +29,55 @@ fn add_track_statistic_new_rating(conn: &Connection) -> DbResult<()> {
     }
     conn.execute_batch(
         "UPDATE TrackStatistic SET NewRating = COALESCE(Rating, 0) * 2 WHERE NewRating IS NULL;",
+    )?;
+    Ok(())
+}
+
+/// `AudioHash` is the path-independent identity for analysis and app-private
+/// lyrics (the sync manifest's partial SHA-256); `Lyrics` keeps those lyrics on
+/// platforms where a `.lrc` beside the track is not writable (Android).
+fn add_audio_hash_and_lyrics_store(conn: &Connection) -> DbResult<()> {
+    if !get_table_columns(conn, "Track")?.contains("AudioHash") {
+        conn.execute_batch("ALTER TABLE Track ADD COLUMN AudioHash TEXT;")?;
+    }
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_track_audio_hash ON Track(AudioHash);
+         CREATE TABLE IF NOT EXISTS Lyrics (
+             AudioHash TEXT PRIMARY KEY,
+             TrackPath TEXT NOT NULL DEFAULT '',
+             Lrc TEXT NOT NULL,
+             Source TEXT NOT NULL DEFAULT '',
+             UpdatedAt INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_lyrics_path ON Lyrics(TrackPath);",
+    )?;
+    Ok(())
+}
+
+/// Local DSP results keyed by `AudioHash`, so a moved/renamed file keeps its
+/// analysis. `FeaturesJson` holds the secondary scalars.
+fn add_track_analysis(conn: &Connection) -> DbResult<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS TrackAnalysis (
+             AudioHash TEXT PRIMARY KEY,
+             TrackPath TEXT NOT NULL DEFAULT '',
+             FileSize INTEGER NOT NULL DEFAULT 0,
+             FileMtime INTEGER NOT NULL DEFAULT 0,
+             Bpm REAL NOT NULL DEFAULT 0,
+             KeyRoot INTEGER NOT NULL DEFAULT 0,
+             Mode TEXT NOT NULL DEFAULT '',
+             Energy REAL NOT NULL DEFAULT 0,
+             Arousal REAL NOT NULL DEFAULT 0,
+             Valence REAL NOT NULL DEFAULT 0,
+             MoodLabel TEXT NOT NULL DEFAULT '',
+             MoodSource TEXT NOT NULL DEFAULT '',
+             MoodConfidence REAL NOT NULL DEFAULT 0,
+             FeaturesJson TEXT NOT NULL DEFAULT '{}',
+             Sampled INTEGER NOT NULL DEFAULT 0,
+             AnalyzerVersion INTEGER NOT NULL DEFAULT 0,
+             AnalyzedAt INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE INDEX IF NOT EXISTS idx_track_analysis_path ON TrackAnalysis(TrackPath);",
     )?;
     Ok(())
 }

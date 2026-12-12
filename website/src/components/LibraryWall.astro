@@ -1,0 +1,22 @@
+---
+import { wall } from '../data/tracks.js';
+---
+
+<div class="wall" aria-hidden="true" data-wall>
+    <div class="wall__head">
+        <span class="wall__title">Tu biblioteca</span>
+        <span class="wall__stat">Tu carpeta</span>
+    </div>
+    <div class="wall__grid">
+        {wall.map((cover, index) => (
+            <div class="wall__cover" data-wall-cover style={`--i: ${index}`}>
+                <img src={cover} alt="" width="140" height="140" loading={index === 0 ? 'eager' : 'lazy'} />
+            </div>
+        ))}
+    </div>
+    <div class="wall__foot">
+        <span>library.db</span>
+        <span>playlists.m3u8</span>
+        <span>portadas</span>
+    </div>
+</div>

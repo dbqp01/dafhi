@@ -1,0 +1,122 @@
+{
+    "contentrating": "Everyone",
+    "description": "Escena de escritorio de Ciacco: la C gira como un disco con la portada, letra sincronizada palabra por palabra y fondos WebGL2 reactivos al audio (Sinestesia y Rorschach).",
+    "file": "index.html",
+    "general": {
+        "properties": {
+            "bg_mode": {
+                "index": 0,
+                "order": 100,
+                "text": "Estilo visual",
+                "type": "combo",
+                "value": "synesthesia",
+                "options": [
+                    {
+                        "label": "Sinestesia",
+                        "value": "synesthesia"
+                    },
+                    {
+                        "label": "Rorschach",
+                        "value": "rorschach"
+                    }
+                ]
+            },
+            "fx_intensity": {
+                "fraction": true,
+                "index": 1,
+                "max": 2,
+                "min": 0.2,
+                "order": 101,
+                "precision": 2,
+                "step": 0.05,
+                "text": "Intensidad de efectos",
+                "type": "slider",
+                "value": 1
+            },
+            "fx_speed": {
+                "fraction": true,
+                "index": 2,
+                "max": 2.5,
+                "min": 0.2,
+                "order": 102,
+                "precision": 2,
+                "step": 0.05,
+                "text": "Velocidad de animación",
+                "type": "slider",
+                "value": 1
+            },
+            "audio_reactivity": {
+                "fraction": true,
+                "index": 3,
+                "max": 2,
+                "min": 0,
+                "order": 103,
+                "precision": 2,
+                "step": 0.05,
+                "text": "Reactividad al audio",
+                "type": "slider",
+                "value": 1
+            },
+            "fps_limit": {
+                "index": 4,
+                "order": 104,
+                "text": "Límite de FPS",
+                "type": "combo",
+                "value": "30",
+                "options": [
+                    {
+                        "label": "Sin límite (VSync)",
+                        "value": "0"
+                    },
+                    {
+                        "label": "60 FPS",
+                        "value": "60"
+                    },
+                    {
+                        "label": "30 FPS",
+                        "value": "30"
+                    },
+                    {
+                        "label": "24 FPS",
+                        "value": "24"
+                    }
+                ]
+            },
+            "mouse_parallax": {
+                "index": 5,
+                "order": 105,
+                "text": "Movimiento con el mouse",
+                "type": "bool",
+                "value": false
+            },
+            "lyrics_blur": {
+                "index": 6,
+                "order": 106,
+                "text": "Desenfoque en letras",
+                "type": "bool",
+                "value": true
+            },
+            "show_aura": {
+                "index": 7,
+                "order": 107,
+                "text": "Espectro radial",
+                "type": "bool",
+                "value": true
+            },
+            "schemecolor": {
+                "order": 0,
+                "text": "ui_browse_properties_scheme_color",
+                "type": "color",
+                "value": "0.035 0.031 0.039"
+            }
+        },
+        "supportsaudioprocessing": true
+    },
+    "tags": [
+        "Music",
+        "Abstract",
+        "Relaxing"
+    ],
+    "title": "Ciacco · Escena de escritorio",
+    "type": "web"
+}

@@ -8,6 +8,9 @@ dist/
 # Rust / Tauri build artifacts
 src-tauri/target/
 src-tauri/gen/
+cli/target/
+cli/npm/bin/ciacco.exe
+cli/npm/*.tgz
 
 # Hallmark & browser QA artifacts
 .hallmark/

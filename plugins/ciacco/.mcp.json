@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ciacco": {
+      "type": "stdio",
+      "command": "ciacco",
+      "args": ["mcp"]
+    }
+  }
+}

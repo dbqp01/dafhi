@@ -16,6 +16,12 @@ Cada comando existe en: `#[tauri::command]` + `generate_handler!` (`src-tauri/sr
 
 Solo runas y eventos modernos (`onclick`, nunca `on:click` ni `export let`). Listas grandes de librería con `$state.raw` + reasignación. Filtros con `$derived.by`; `$effect` solo para DOM/tema. Limpiar listeners y timers al desmontar. `src/lib/stores/app.svelte.ts` es el singleton de estado: no duplicar estado en componentes.
 
+## CLI agéntica
+
+- `cli/` — binario `ciacco` y `ciacco mcp`; habla con la API loopback de la app (token en `agent.json`, nunca commitearlo). Uso y límites en `cli/README.md`.
+- Reglas para agentes: `docs/reglas-uso-agentico.md`.
+- Plugin/skill de Claude Code: `.claude-plugin/marketplace.json` y `plugins/ciacco/`.
+
 ## Release
 
 Usar la skill `release`. La versión vive en 3 archivos (`package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`). El remoto de publicación es `v2` (dbqp01/ciacco); pasar siempre `-R dbqp01/ciacco` a `gh release` / `gh run`.

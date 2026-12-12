@@ -1,0 +1,77 @@
+---
+const bands = ['32', '64', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
+const presets = [
+    { id: 'plano', label: 'Plano', gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+    { id: 'calido', label: 'Cálido', gains: [3.5, 3, 2, 1, 0, -0.5, -1, -0.5, 0.5, 1.5] },
+    { id: 'vocal', label: 'Vocal', gains: [-3, -2, -1, 0.5, 2, 3.5, 3, 1.5, 0, -1] },
+    { id: 'noche', label: 'Nocturno', gains: [4, 3, 2, 0.5, -1, -2, -2.5, -1.5, 0, 1] },
+];
+---
+
+<section class="sound section" id="sonido" aria-labelledby="sonido-h">
+    <div class="wrap">
+        <div class="grid split">
+            <div class="copy">
+                <h2 id="sonido-h">El sonido de tu música, a tu manera.</h2>
+                <p class="t-lead">
+                    Diez bandas, presets que sí sirven y un bypass para comparar sin adivinar. Los ajustes se quedan en tu equipo.
+                </p>
+
+                <div class="eq" data-eq data-ui>
+                    <div class="eq__head">
+                        <div class="eq__presets" role="group" aria-label="Presets de ecualización">
+                            {presets.map((p) => (
+                                <button class="chip" type="button" data-eq-preset={p.id} aria-pressed={p.id === 'plano' ? 'true' : 'false'}>
+                                    {p.label}
+                                </button>
+                            ))}
+                        </div>
+                        <span class="eq__value" data-eq-readout>Plano, 0 dB</span>
+                    </div>
+                    <div class="eq__bands">
+                        {bands.map((hz, i) => (
+                            <div
+                                class="eq__band"
+                                role="slider"
+                                tabindex="0"
+                                aria-label={`${hz} hercios`}
+                                aria-valuemin="-12"
+                                aria-valuemax="12"
+                                aria-valuenow="0"
+                                aria-valuetext="0 decibelios"
+                                data-index={i}
+                                style="--thumb:50%;--fill-top:50%;--fill-h:0%"
+                            >
+                                <span class="eq__track"><span class="eq__fill"></span><span class="eq__thumb"></span></span>
+                                <span class="eq__hz">{hz}</span>
+                            </div>
+                        ))}
+                    </div>
+                    <div class="eq__foot">
+                        <span class="eq__value">10 bandas, 32 Hz a 16 kHz</span>
+                        <button class="eq__bypass" type="button" data-eq-bypass aria-pressed="false">Desactivar</button>
+                    </div>
+                </div>
+
+                <ul class="eq__notes">
+                    <li><b>AutoEQ</b><span>Curvas de tus auriculares, importadas</span></li>
+                    <li><b>Presets</b><span>Cuatro curvas para empezar</span></li>
+                    <li><b>Bypass</b><span>Compara el antes y el después</span></li>
+                </ul>
+            </div>
+
+            <div class="visual">
+                <figure class="shot">
+                    <img
+                        src="/assets/shots/eq-modal.webp"
+                        width="1200"
+                        height="937"
+                        alt="El ecualizador de Ciacco abierto sobre la app: diez bandas, presets, AutoEQ y el botón de bypass"
+                        loading="lazy"
+                        decoding="async"
+                    />
+                </figure>
+            </div>
+        </div>
+    </div>
+</section>

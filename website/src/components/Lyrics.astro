@@ -1,0 +1,74 @@
+---
+import { tracks } from '../data/tracks.js';
+
+const lines = [
+    'La casa se queda en silencio',
+    'y el disco empieza a girar',
+    'cada palabra en su sitio',
+    'cada segundo en su lugar',
+    'si el mundo se apaga afuera',
+    'aquí dentro queda la voz',
+    'tu música no se va',
+];
+const engines = ['Lite', 'Turbo', 'Studio'];
+---
+
+<section class="lyrics section" id="letras" aria-labelledby="letras-h">
+    <div class="wrap">
+        <div class="lyrics__head">
+            <h2 id="letras-h">Letras para tu música.</h2>
+            <p class="t-lead">
+                Alinea la letra sin subir nada: tres motores, de la CPU a la GPU.
+            </p>
+            <p class="lyrics__facts">
+                <span><b>Local</b>, sin red</span>
+                <span><b>wav2vec2</b> en la app</span>
+            </p>
+        </div>
+
+        <div class="lyrics-ui" data-ui data-lyrics>
+            <div class="lyr__bar">
+                <div class="lyr__track">
+                    <img class="lyr__cover" src={tracks[0].cover} alt="" width="40" height="40" />
+                    <div>
+                        <strong>En vivo</strong>
+                        <small>Demostración</small>
+                    </div>
+                </div>
+                <div class="lyr__engines" role="group" aria-label="Motor de alineación">
+                    {engines.map((engine, i) => (
+                        <button class="chip" type="button" data-engine={engine} aria-pressed={i === 0 ? 'true' : 'false'}>{engine}</button>
+                    ))}
+                </div>
+                <div class="lyr__status">
+                    <span data-status>Listo</span>
+                    <span data-engine-readout>Lite, local</span>
+                </div>
+            </div>
+
+            <div class="lyr__lines">
+                {lines.map((line, i) => (
+                    <p class="lyric-line" data-line={i}>
+                        {line.split(' ').map((word, j, all) => (
+                            <span class="lyric-word">
+                                <span class="lyric-word__base">{word}</span>
+                                <span class="lyric-word__lit" aria-hidden="true">{word}</span>
+                            </span>
+                        ))}
+                    </p>
+                ))}
+            </div>
+
+            <div class="lyr__foot">
+                <div class="lyr__controls">
+                    <button class="btn btn--primary" type="button" data-lyr-toggle>Reproducir</button>
+                    <button class="btn btn--ghost" type="button" data-lyr-restart>Reiniciar</button>
+                </div>
+                <div class="lyr__progress">
+                    <label for="lyr-progress">Progreso</label>
+                    <input id="lyr-progress" type="range" min="0" max="1000" value="220" data-lyr-progress />
+                </div>
+            </div>
+        </div>
+    </div>
+</section>

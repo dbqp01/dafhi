@@ -172,13 +172,20 @@ impl ArtistInfoCache {
             log::warn!("[ArtistInfo] Failed to write artist cache: {error}");
             return;
         }
-        if path.exists() {
-            // Windows rename does not replace an existing file.
-            let _ = std::fs::remove_file(path);
-        }
-        if let Err(error) = std::fs::rename(&tmp_path, path) {
-            log::warn!("[ArtistInfo] Failed to replace artist cache: {error}");
-            let _ = std::fs::remove_file(&tmp_path);
+        // Windows rename does not replace an existing file, and antivirus or the
+        // indexer can briefly hold either path: retry instead of losing the save.
+        for attempt in 0..5 {
+            if path.exists() {
+                let _ = std::fs::remove_file(path);
+            }
+            match std::fs::rename(&tmp_path, path) {
+                Ok(()) => return,
+                Err(error) if attempt == 4 => {
+                    log::warn!("[ArtistInfo] Failed to replace artist cache: {error}");
+                    let _ = std::fs::remove_file(&tmp_path);
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            }
         }
     }
 

@@ -28,6 +28,7 @@
     import BrandMark from '../components/BrandMark.svelte';
     import CoverArt from '../components/CoverArt.svelte';
     import { prefersReducedMotion } from '../mobile';
+    import { mobileViewport } from '../mobile.svelte';
     import PlayingBars from '../components/PlayingBars.svelte';
     import { appStore } from '../stores/app.svelte';
     import type { Track } from '../types';
@@ -56,7 +57,8 @@
         const refresh = () => {
             hour = new Date().getHours();
         };
-        const id = setInterval(refresh, 60_000);
+        // Greeting only changes at hour boundaries; visibilitychange covers wakes.
+        const id = setInterval(refresh, 5 * 60_000);
         document.addEventListener('visibilitychange', refresh);
         return () => {
             clearInterval(id);
@@ -119,7 +121,8 @@
     );
 
     $effect(() => {
-        if (searchTerm || topArtists.length === 0) return;
+        // The context rail is hidden on phones; don't warm photos nobody sees.
+        if (mobileViewport.current || searchTerm || topArtists.length === 0) return;
         const names = topArtists.map((a) => a.name);
         const timer = setTimeout(() => appStore.prefetchArtistPhotos(names), 350);
         return () => clearTimeout(timer);
@@ -340,32 +343,34 @@
                         onclick={playFavorites}
                     >
                         <Heart size={16} fill={lovedTracks.length > 0 ? 'currentColor' : 'none'} />
-                        <span>Me gusta · {lovedTracks.length}</span>
+                        <span>Me gusta ({lovedTracks.length})</span>
                     </button>
                 </div>
             {/if}
 
-            <div class="mobile-explore">
-                <span class="mobile-explore-label">Explorar</span>
-                <nav class="more-links" aria-label="Más secciones">
-                    <button onclick={() => appStore.setSection('tracks')}>
-                        <Music size={18} />
-                        <span>Canciones</span>
-                    </button>
-                    <button onclick={() => appStore.setSection('playlists')}>
-                        <ListMusic size={18} />
-                        <span>Playlists</span>
-                    </button>
-                    <button onclick={() => appStore.setSection('highlights')}>
-                        <Sparkles size={18} />
-                        <span>Destacados</span>
-                    </button>
-                    <button onclick={() => appStore.setSection('folders')}>
-                        <Folder size={18} />
-                        <span>Carpetas</span>
-                    </button>
-                </nav>
-            </div>
+            {#if appStore.tracks.length > 0}
+                <div class="mobile-explore">
+                    <span class="mobile-explore-label">Explorar</span>
+                    <nav class="more-links" aria-label="Más secciones">
+                        <button onclick={() => appStore.setSection('tracks')}>
+                            <Music size={18} />
+                            <span>Canciones</span>
+                        </button>
+                        <button onclick={() => appStore.setSection('playlists')}>
+                            <ListMusic size={18} />
+                            <span>Playlists</span>
+                        </button>
+                        <button onclick={() => appStore.setSection('highlights')}>
+                            <Sparkles size={18} />
+                            <span>Destacados</span>
+                        </button>
+                        <button onclick={() => appStore.setSection('folders')}>
+                            <Folder size={18} />
+                            <span>Carpetas</span>
+                        </button>
+                    </nav>
+                </div>
+            {/if}
         {/if}
 
         {#if searchTerm}
@@ -480,7 +485,7 @@
         {:else if appStore.tracks.length === 0 && !appStore.libraryBusy}
             <div class="empty-home">
                 <div class="empty-copy">
-                    <BrandMark size={32} class="empty-brand" />
+                    <Disc3 size={30} strokeWidth={1.3} class="empty-brand" />
                     <h2 class="empty-title">Tu música, tu biblioteca</h2>
                     <p class="empty-lede">
                         Indícale a Ciacco las carpetas donde vive tu música. Lee las etiquetas que
@@ -1471,49 +1476,54 @@
         .mobile-explore {
             display: flex;
             flex-direction: column;
-            gap: 8px;
+            gap: 10px;
+            order: 9;
         }
 
         .mobile-explore-label {
-            font-size: 11.5px;
+            font-size: 13px;
             font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            color: var(--text-muted);
-        }
-
-        .mobile-explore {
-            order: 9;
+            letter-spacing: 0;
+            text-transform: none;
+            color: var(--text-secondary);
         }
 
         .more-links {
             display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
+            grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 8px;
         }
 
         .more-links button {
-            height: 58px;
-            padding: 6px 4px;
+            height: 56px;
+            padding: 0 14px;
             border-radius: 12px;
             display: flex;
-            flex-direction: column;
+            flex-direction: row;
             align-items: center;
-            justify-content: center;
-            gap: 5px;
-            font-size: 11.5px;
+            justify-content: flex-start;
+            gap: 10px;
+            font-size: 13.5px;
             font-weight: 500;
             color: var(--text-secondary);
-            background: color-mix(in oklab, var(--bg-elevated) 46%, transparent);
-            border: 1px solid color-mix(in srgb, var(--text-primary) 8%, transparent);
-            box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 7%, transparent);
-            transition: transform var(--dur-fast) var(--ease-spring), background-color var(--dur-fast) ease;
+            background: transparent;
+            border: 1px solid var(--border-subtle);
+            transition: background-color var(--dur-fast) ease;
+        }
+
+        .more-links button :global(svg) {
+            flex-shrink: 0;
+            color: var(--text-muted);
         }
 
         .more-links button:active {
-            transform: scale(0.95);
             background: var(--bg-active);
             color: var(--text-primary);
+        }
+
+        .mobile-quick-actions .m-act-primary,
+        .mobile-quick-actions .m-act-ghost {
+            border-radius: 12px;
         }
     }
 
@@ -2289,7 +2299,7 @@
         left: 8px;
         top: 8px;
         padding: 2px 8px;
-        border-radius: 999px;
+        border-radius: 4px;
         font-size: 12px;
         font-weight: 600;
         background: color-mix(in oklab, var(--bg-primary) 80%, transparent);
@@ -2655,42 +2665,90 @@
         }
 
         .top-wash {
-            height: 520px;
+            height: 360px;
             background:
-                linear-gradient(180deg, var(--ambient) 0%, color-mix(in oklab, var(--ambient) 40%, transparent) 55%, transparent 100%),
-                radial-gradient(70% 50% at 100% 0%, var(--accent-soft), transparent 70%);
+                linear-gradient(
+                    180deg,
+                    color-mix(in oklab, var(--ambient) 72%, transparent) 0%,
+                    transparent 100%
+                ),
+                radial-gradient(
+                    60% 42% at 100% 0%,
+                    color-mix(in oklab, var(--accent-soft) 70%, transparent),
+                    transparent 72%
+                );
         }
 
         .home-inner {
-            gap: 24px;
+            gap: 22px;
             min-width: 0;
             max-width: 100%;
         }
 
         .masthead {
-            align-items: flex-end;
-            gap: 14px;
-            padding-bottom: 14px;
+            align-items: flex-start;
+            gap: 12px;
+            padding-bottom: 10px;
+        }
+
+        .masthead-copy {
+            gap: 4px;
         }
 
         .masthead-side {
             gap: 8px;
+            align-self: flex-start;
         }
 
         .masthead-stats {
             display: none;
         }
 
+        /* The phone drops the eyebrow and lets the greeting be the masthead. */
         .masthead-kicker {
-            font-size: 9.5px;
+            display: none;
         }
 
         h1 {
-            font-size: 31px;
+            font-family: var(--font-display);
+            font-size: 34px;
+            font-weight: 500;
+            letter-spacing: -0.02em;
+            line-height: 1.06;
         }
 
         .masthead-date {
-            font-size: 10.5px;
+            font-size: 12.5px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+        }
+
+        .lead-overline {
+            font-size: 12px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+        }
+
+        /* The phone keeps the artist line; the album name moves to the track screen. */
+        .lead-sep,
+        .lead-album-inline {
+            display: none;
+        }
+
+        .section-index,
+        .section-note {
+            display: none;
+        }
+
+        .section-head {
+            padding-bottom: 8px;
+        }
+
+        h2 {
+            font-size: 17px;
+            letter-spacing: -0.015em;
         }
 
         .section-action {
@@ -2712,10 +2770,6 @@
 
         .lead-copy {
             gap: 3px;
-        }
-
-        .lead-overline {
-            font-size: 9.5px;
         }
 
         .lead-title {
@@ -2745,8 +2799,8 @@
         }
 
         .lead-love {
-            width: 40px;
-            height: 40px;
+            width: 44px;
+            height: 44px;
         }
 
         .lead-play-circle {
@@ -2780,6 +2834,13 @@
         .rail-card.feature {
             flex-basis: 226px;
             width: 226px;
+        }
+
+        /* Solid scrim: no live blur per card while the rail snaps and scrolls. */
+        .rail-index {
+            background: color-mix(in srgb, #000 46%, transparent);
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
         }
 
         .rail-card.feature .card-title {
@@ -2841,17 +2902,55 @@
 
         .empty-home {
             flex-direction: column;
-            align-items: flex-start;
-            gap: 24px;
-            padding: 8px 0;
+            align-items: stretch;
+            justify-content: flex-start;
+            gap: 20px;
+            padding: 8px 0 0;
+        }
+
+        .empty-copy {
+            max-width: none;
+            gap: 12px;
         }
 
         .empty-copy :global(.empty-brand) {
             color: var(--text-primary);
         }
 
+        .empty-copy :global(.btn-primary) {
+            width: 100%;
+            min-height: 48px;
+            justify-content: center;
+            border-radius: 12px;
+        }
+
         .empty-title {
-            font-size: 24px;
+            font-family: var(--font-display);
+            font-size: 28px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+        }
+
+        .empty-lede {
+            font-size: 14.5px;
+        }
+
+        /* Hairline rows instead of a card inside the empty screen. */
+        .empty-notes {
+            max-width: none;
+            width: 100%;
+            gap: 0;
+            margin-top: 2px;
+            padding: 0;
+            border-radius: 0;
+            background: transparent;
+            border-top: 1px solid var(--border-subtle);
+        }
+
+        .empty-notes li {
+            padding: 13px 0;
+            border-bottom: 1px solid var(--border-subtle);
+            font-size: 13.5px;
         }
     }
 

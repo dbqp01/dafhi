@@ -1,7 +1,10 @@
 //! LAN Sync module (PC server -> Mobile/Mirror client + optional Opus transcoding).
 
+#[cfg(target_os = "android")]
+pub mod background_android;
 pub mod client;
 pub mod discovery;
+pub mod gateway;
 pub mod manifest;
 pub mod pairing_store;
 pub mod server;
@@ -49,6 +52,7 @@ impl SyncManager {
         db: &crate::db::Database,
         profile: SyncProfile,
         now_playing: server::NowPlayingFn,
+        control: server::ControlFn,
         token: String,
         preferred_port: u16,
     ) -> Result<SyncServerInfo, String> {
@@ -57,8 +61,9 @@ impl SyncManager {
             prev.stop().await;
         }
         let running =
-            server::start_sync_server(db, profile, now_playing, token, preferred_port).await?;
-        let info = running.info().clone();
+            server::start_sync_server(db, profile, now_playing, control, token, preferred_port)
+                .await?;
+        let info = running.info();
         *guard = Some(running);
         Ok(info)
     }
@@ -76,7 +81,7 @@ impl SyncManager {
     pub async fn server_status(&self) -> SyncServerInfo {
         let guard = self.server.lock().await;
         match guard.as_ref() {
-            Some(running) => running.info().clone(),
+            Some(running) => running.info(),
             None => SyncServerInfo::default(),
         }
     }
@@ -119,6 +124,8 @@ impl Drop for ClientRunGuard<'_> {
 }
 
 pub(crate) fn emit_sync_progress(app: Option<&AppHandle>, progress: &SyncProgress) {
+    #[cfg(target_os = "android")]
+    background_android::on_progress(progress);
     if let Some(handle) = app {
         let _ = handle.emit(SYNC_PROGRESS_EVENT, progress);
     }

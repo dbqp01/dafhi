@@ -21,11 +21,19 @@ const LEGACY_CREATED_MARKER: &str = "#DAFHI-CREATED:";
 static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Resolves the default playlists directory (`<Music>/Ciacco/Playlists`).
+/// Android scoped storage cannot write there, so playlists stay app-private.
 pub fn default_playlists_dir(app_data_dir: &Path) -> PathBuf {
-    if let Some(music_dir) = dirs::audio_dir() {
-        music_dir.join("Ciacco").join("Playlists")
-    } else {
+    #[cfg(target_os = "android")]
+    {
         app_data_dir.join("Playlists")
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(music_dir) = dirs::audio_dir() {
+            music_dir.join("Ciacco").join("Playlists")
+        } else {
+            app_data_dir.join("Playlists")
+        }
     }
 }
 

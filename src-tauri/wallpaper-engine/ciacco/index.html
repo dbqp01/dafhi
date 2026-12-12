@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ciacco · escena de escritorio</title>
+    <meta name="description" content="Escena de escritorio de Ciacco: la C gira como un disco, el fondo respira con la canción y la letra se lee en una sola tinta.">
+    <link rel="stylesheet" href="style.css?v=27">
+    <script>document.documentElement.classList.add('js');</script>
+</head>
+<body>
+    <div class="stage" id="stage" data-playing="false" data-idle="true" data-controls="false">
+        <canvas class="field" id="field" aria-hidden="true"></canvas>
+        <div class="veil" aria-hidden="true"></div>
+        <div class="grain" id="grain" aria-hidden="true"></div>
+
+        <header class="top">
+            <div class="brand">
+                <span class="brand-rotor" id="brand-rotor">
+                    <svg class="brand-mark" id="brand-mark" viewBox="0 0 24 24" width="30" height="30" fill="none" aria-hidden="true">
+                        <circle class="vinyl" cx="12" cy="12" r="8.2" fill="currentColor"></circle>
+                        <circle class="label" cx="12" cy="12" r="3.3" fill="currentColor"></circle>
+                        <g class="rotor">
+                            <g class="orbit orbit-outer">
+                                <path class="gloss" d="M4.3 9.2A8.2 8.2 0 0 1 9.2 4.3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"></path>
+                                <path class="arc outer" d="M17.8 6.2A8.2 8.2 0 1 0 17.8 17.8" pathLength="100" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"></path>
+                            </g>
+                            <g class="orbit orbit-inner">
+                                <path class="arc inner" d="M15.25 8.75A4.6 4.6 0 1 0 15.25 15.25" pathLength="100" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path>
+                            </g>
+                        </g>
+                    </svg>
+                    <span class="mark-core-pop" aria-hidden="true"><span class="mark-core"></span></span>
+                </span>
+                <span class="brand-name">iacco</span>
+            </div>
+        </header>
+
+        <main class="scene">
+            <figure class="c-stage" id="c-stage">
+                <canvas class="aura" id="aura" aria-hidden="true"></canvas>
+
+                <div class="c-rotor" id="c-rotor">
+                    <svg class="c-ribbon" id="c-ribbon" viewBox="0 0 1000 1000" aria-hidden="true">
+                        <defs>
+                            <clipPath id="c-band-clip">
+                                <path d="M819.61 180.39A452 452 0 1 0 819.61 819.61L727.69 727.69A322 322 0 1 1 727.69 272.31Z"></path>
+                                <circle cx="773.65" cy="226.35" r="65"></circle>
+                                <circle cx="773.65" cy="773.65" r="65"></circle>
+                            </clipPath>
+                            <mask id="c-draw-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000">
+                                <path id="c-draw" d="M773.65 226.35A387 387 0 1 0 773.65 773.65" pathLength="100" fill="none" stroke="#ffffff" stroke-width="130" stroke-linecap="round" stroke-dasharray="100" stroke-dashoffset="100"></path>
+                            </mask>
+                            <linearGradient id="c-base" x1="0" y1="0" x2="1" y2="1">
+                                <stop id="c-stop-1" offset="0" stop-color="#2c7b74"></stop>
+                                <stop id="c-stop-2" offset="0.55" stop-color="#c96a3f"></stop>
+                                <stop id="c-stop-3" offset="1" stop-color="#e8c18f"></stop>
+                            </linearGradient>
+                            <linearGradient id="c-gloss" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0" stop-color="#ffffff" stop-opacity="0"></stop>
+                                <stop offset="0.45" stop-color="#ffffff" stop-opacity="0.8"></stop>
+                                <stop offset="1" stop-color="#ffffff" stop-opacity="0"></stop>
+                            </linearGradient>
+                            <radialGradient id="c-veil" cx="0.5" cy="0.5" r="0.5">
+                                <stop offset="0.5" stop-color="#000000" stop-opacity="0"></stop>
+                                <stop offset="1" stop-color="#000000" stop-opacity="0.12"></stop>
+                            </radialGradient>
+                        </defs>
+
+                        <g clip-path="url(#c-band-clip)" mask="url(#c-draw-mask)">
+                            <rect width="1000" height="1000" fill="url(#c-base)"></rect>
+                            <image id="ribbon-a" class="band-img" x="-190" y="-190" width="1380" height="1380" preserveAspectRatio="xMidYMid slice"></image>
+                            <image id="ribbon-b" class="band-img" x="-190" y="-190" width="1380" height="1380" preserveAspectRatio="xMidYMid slice"></image>
+                            <rect width="1000" height="1000" fill="url(#c-veil)"></rect>
+                        </g>
+
+                        <g mask="url(#c-draw-mask)">
+                            <path class="band-rim" d="M819.61 180.39A452 452 0 1 0 819.61 819.61"></path>
+                            <path class="band-rim" d="M727.69 272.31A322 322 0 1 0 727.69 727.69"></path>
+                            <path class="band-gloss" d="M561.24 64.28A440 440 0 0 1 918.47 364.03"></path>
+                        </g>
+                    </svg>
+
+                    <svg class="c-progress-svg" id="c-progress-svg" viewBox="0 0 1000 1000" aria-hidden="true">
+                        <g class="c-progress-group" id="c-progress-group">
+                            <path class="c-progress-glow" id="c-progress-glow" d="M773.65 226.35A387 387 0 1 0 773.65 773.65" pathLength="100"></path>
+                            <path class="c-progress-under" id="c-progress-under" d="M773.65 226.35A387 387 0 1 0 773.65 773.65" pathLength="100"></path>
+                            <path class="c-progress" id="c-progress" d="M773.65 226.35A387 387 0 1 0 773.65 773.65" pathLength="100"></path>
+                            <circle class="c-halo" id="c-halo" cx="773.65" cy="226.35" r="20"></circle>
+                            <circle class="c-dot" id="c-dot" cx="773.65" cy="226.35" r="7"></circle>
+                        </g>
+                    </svg>
+                </div>
+
+                <div class="c-inner-rotor" id="c-inner-rotor">
+                    <svg class="c-inner-svg" viewBox="0 0 1000 1000" aria-hidden="true">
+                        <path class="c-inner-line" d="M690.92 309.08A270 270 0 1 0 690.92 690.92"></path>
+                    </svg>
+                </div>
+
+                <div class="sleeve" id="cover-btn">
+                    <img class="cover" id="cover" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+                    <span class="sleeve-idle" id="sleeve-idle">
+                        <span class="idle-lockup">
+                            <span class="brand-rotor idle-rotor">
+                                <svg class="brand-mark" viewBox="0 0 24 24" width="40" height="40" fill="none" aria-hidden="true">
+                                    <circle class="vinyl" cx="12" cy="12" r="8.2" fill="currentColor"></circle>
+                                    <circle class="label" cx="12" cy="12" r="3.3" fill="currentColor"></circle>
+                                    <g class="rotor">
+                                        <g class="orbit orbit-outer">
+                                            <path class="gloss" d="M4.3 9.2A8.2 8.2 0 0 1 9.2 4.3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"></path>
+                                            <path class="arc outer" d="M17.8 6.2A8.2 8.2 0 1 0 17.8 17.8" pathLength="100" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"></path>
+                                        </g>
+                                        <g class="orbit orbit-inner">
+                                            <path class="arc inner" d="M15.25 8.75A4.6 4.6 0 1 0 15.25 15.25" pathLength="100" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"></path>
+                                        </g>
+                                    </g>
+                                </svg>
+                                <span class="mark-core-pop" aria-hidden="true"><span class="mark-core"></span></span>
+                            </span>
+                            <span class="idle-name">iacco</span>
+                        </span>
+                        <span class="idle-note">escena de escritorio</span>
+                    </span>
+                    <span class="sleeve-sheen" id="sleeve-sheen" aria-hidden="true"></span>
+                    <span class="spindle" id="spindle" aria-hidden="true"></span>
+                </div>
+            </figure>
+
+            <section class="song" id="song">
+                <header class="song-head">
+                    <div class="song-index">
+                        <span id="track-index"></span>
+                        <span class="rule" aria-hidden="true"></span>
+                        <span id="track-quality"></span>
+                    </div>
+                    <h1 class="title" id="title">Sin reproducción</h1>
+                    <p class="byline" id="artist">Abrí Ciacco para escuchar tu biblioteca</p>
+                    <p class="meta" id="meta"></p>
+                </header>
+
+                <div class="lyrics" id="lyrics">
+                    <div class="lyric-window" id="lyric-window">
+                        <p class="lyric-line is-message">La letra de la canción aparece acá.</p>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="wallpaper.js?v=27"></script>
+</body>
+</html>

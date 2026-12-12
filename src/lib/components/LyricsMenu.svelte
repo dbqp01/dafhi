@@ -1,8 +1,17 @@
 <script lang="ts">
     import { DropdownMenu } from 'bits-ui';
-    import { Captions, CloudDownload, RefreshCw, Sparkles, WandSparkles } from 'lucide-svelte';
+    import {
+        Captions,
+        CloudDownload,
+        Clock,
+        RefreshCw,
+        Sparkles,
+        WandSparkles,
+    } from 'lucide-svelte';
+    import { mobileViewport } from '../mobile.svelte';
     import { appStore } from '../stores/app.svelte';
     import type { Track } from '../types';
+    import LyricsStudio from './LyricsStudio.svelte';
 
     interface Props {
         track: Track;
@@ -12,6 +21,7 @@
     let { track, compact = false }: Props = $props();
 
     let open = $state(false);
+    let studioOpen = $state(false);
     let lyrics = $derived(appStore.lyrics);
     let hasLyrics = $derived(
         !!lyrics && (lyrics.text.trim().length > 0 || lyrics.lines.length > 0),
@@ -20,6 +30,13 @@
     let busy = $derived(appStore.lyricsAligningPath === track.path);
     let canCreate = $derived(appStore.settings.localSyncPlan !== 'lite');
     let canSearch = $derived(appStore.settings.downloadLyricsOnline);
+    let cancelling = $derived(appStore.lyricsAlignCancelling);
+
+    function openStudio() {
+        open = false;
+        if (busy || !lyrics?.isSynced) return;
+        studioOpen = true;
+    }
 
     async function searchOnline() {
         open = false;
@@ -65,7 +82,7 @@
                 aligned.createdLyrics
                     ? 'Letra creada desde el audio'
                     : force
-                      ? 'Alineación rehecha'
+                      ? 'Sincronización reparada'
                       : 'Letra alineada a la palabra',
             );
         }
@@ -118,19 +135,33 @@
                 {/if}
             </DropdownMenu.Item>
 
+            {#if hasLyrics && lyrics?.isSynced && !mobileViewport.current}
+                <DropdownMenu.Item
+                    class="ciacco-menu-item"
+                    disabled={busy}
+                    onSelect={openStudio}
+                    title="Estudio de tiempos: mueve cada palabra sobre la línea de tiempo"
+                >
+                    <span class="lm-left">
+                        <Clock size={14} />
+                        <span>Corregir tiempos</span>
+                    </span>
+                    <span class="lm-hint">Estudio</span>
+                </DropdownMenu.Item>
+            {/if}
+
             {#if hasLyrics}
                 {#if hasWords}
                     <DropdownMenu.Item
                         class="ciacco-menu-item"
                         disabled={busy}
                         onSelect={() => runModel(true)}
-                        title="Vuelve a analizar el audio y reemplaza los tiempos guardados"
+                        title="Reparación automática: vuelve a analizar el audio y reemplaza los tiempos guardados"
                     >
                         <span class="lm-left">
                             <RefreshCw size={14} />
-                            <span>Rehacer alineación</span>
+                            <span>Reparar sincronización</span>
                         </span>
-                        <span class="lm-hint">Rehace los tiempos</span>
                     </DropdownMenu.Item>
                     {#if canCreate}
                         <DropdownMenu.Item
@@ -178,11 +209,21 @@
                 <div class="lm-status" role="status">
                     <span class="lm-spinner" aria-hidden="true"></span>
                     <span>Analizando canción…</span>
+                    <button
+                        type="button"
+                        class="lm-cancel"
+                        disabled={cancelling}
+                        onclick={() => void appStore.cancelLocalAlignDownload()}
+                    >
+                        {cancelling ? 'Cancelando…' : 'Cancelar'}
+                    </button>
                 </div>
             {/if}
         </DropdownMenu.Content>
     </DropdownMenu.Portal>
 </DropdownMenu.Root>
+
+<LyricsStudio {track} bind:open={studioOpen} />
 
 <style>
     /* bits-ui renders these elements outside the component's DOM scope. */
@@ -247,6 +288,27 @@
         padding: 8px 10px 4px;
         font-size: 11.5px;
         color: var(--text-secondary);
+    }
+
+    :global(.lyrics-menu .lm-cancel) {
+        margin-left: auto;
+        height: 28px;
+        padding: 0 10px;
+        border-radius: 7px;
+        border: 1px solid var(--border-subtle);
+        color: var(--text-primary);
+        font-size: 11.5px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    :global(.lyrics-menu .lm-cancel:hover:not(:disabled)) {
+        border-color: var(--color-danger);
+        color: var(--color-danger);
+    }
+
+    :global(.lyrics-menu .lm-cancel:disabled) {
+        opacity: 0.55;
     }
 
     :global(.lyrics-menu .lm-spinner) {

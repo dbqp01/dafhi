@@ -1,0 +1,338 @@
+/* Hallmark v2.0.0 · page: landing · genre: atmospheric · theme: custom Ciacco brand (by request) · tone: editorial + technical · type: Instrument Serif / Manrope / JetBrains Mono · accent: periwinkle #9db4ff · motion: anime.js + GSAP ScrollTrigger · signature: live app frame whose aurora follows the album cover */
+/* Critique: the live frame is the proof; the rest of the page stays quiet enough that it leads. */
+/* Hallmark · waive 24b · app frame, phone and wall at 11px, fluid clamps elsewhere · miniature product UI and fluid type are optical, not a spacing scale */
+/* Hallmark · waive 29 · hero and sync-stage glows behind the live UI · the glow is the album colour bleeding out, not a decorative wash */
+/* Hallmark · answered F5 · round transport controls · copied from the player's own play button */
+/* Hallmark · waive 81 · theme-card glow over the cover · it tints the real album art beneath, not an empty placeholder */
+/* Hallmark · waive 25 · .engine__desc in a three-column spec row · one-line card blurbs, not prose */
+/* Hallmark · answered F15 · .sync, .extras, .themes, .close · each composition sets its own gap inside one wrap and gutter */
+/* No photographs: the product is software; its own UI, covers and motion are the material. */
+
+:root {
+    color-scheme: dark;
+
+    --paper: #070708;
+    --paper-raised: #0b0b0e;
+    --surface: #101014;
+    --surface-2: #15151b;
+    --surface-3: #1d1d25;
+    --ink: #f1eee9;
+    --ink-soft: #c9c5ce;
+    --muted: #918d99;
+    --faint: #837f8c;
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.16);
+    --accent: #9db4ff;
+    --accent-2: #c7a6ff;
+    --accent-ink: #090a10;
+    --accent-soft: rgba(157, 180, 255, 0.12);
+    --ok: #8fe3bc;
+    --scrim: rgba(0, 0, 0, 0.62);
+
+    --font-display: 'Instrument Serif', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+    --font-body: 'Manrope Variable', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono Variable', 'Cascadia Mono', Consolas, monospace;
+
+    --radius-xs: 6px;
+    --radius-sm: 10px;
+    --radius-md: 14px;
+    --radius-lg: 18px;
+    --radius-xl: 26px;
+
+    --shadow-stage: 0 50px 120px -34px rgba(0, 0, 0, 0.92), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    --shadow-float: 0 24px 60px -20px rgba(0, 0, 0, 0.88);
+    --shadow-soft: 0 20px 60px -30px rgba(0, 0, 0, 0.8);
+
+    --wrap: 1240px;
+    --gutter: clamp(20px, 4vw, 48px);
+    --header-h: 76px;
+
+    --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-in-out: cubic-bezier(0.7, 0, 0.2, 1);
+
+    --sw-ciacco: #ededed;
+    --sw-palenight: #a682ff;
+    --sw-nord: #88c0d0;
+    --sw-sunset: #f26a4b;
+    --sw-emerald: #10b981;
+    --sw-rose: #e0869a;
+    --sw-zune: #f0266f;
+    --sw-naughty: #f5004a;
+    --sw-amoled: #f5f5f5;
+    --sw-claro: #2563eb;
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+html {
+    overflow-x: clip;
+    scroll-behavior: smooth;
+    scroll-padding-top: calc(var(--header-h) + 24px);
+    scrollbar-color: var(--surface-3) var(--paper);
+}
+
+body {
+    margin: 0;
+    overflow-x: clip;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 16px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+}
+
+::selection {
+    background: var(--accent);
+    color: var(--accent-ink);
+}
+
+img,
+svg {
+    display: block;
+    max-width: 100%;
+}
+
+p,
+h1,
+h2,
+h3,
+figure,
+blockquote {
+    margin: 0;
+}
+
+a {
+    color: inherit;
+}
+
+button {
+    font: inherit;
+}
+
+:where(a, button, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+
+.wrap {
+    width: min(100% - (var(--gutter) * 2), var(--wrap));
+    margin-inline: auto;
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.skip-link {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    z-index: 100;
+    padding: 0.75rem 1rem;
+    border-radius: var(--radius-sm);
+    background: var(--ink);
+    color: var(--paper);
+    font-weight: 600;
+    text-decoration: none;
+    transform: translateY(-160%);
+    transition: transform 0.2s var(--ease-out);
+}
+
+.skip-link:focus-visible {
+    transform: translateY(0);
+}
+
+.section {
+    padding-block: clamp(84px, 12vw, 150px);
+}
+
+.section-title {
+    max-width: 20ch;
+    font-family: var(--font-display);
+    font-size: clamp(2.2rem, 4.8vw, 4.4rem);
+    font-weight: 400;
+    line-height: 0.98;
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+    overflow-wrap: break-word;
+    min-width: 0;
+}
+
+.lead {
+    max-width: 56ch;
+    margin-top: 1.25rem;
+    color: var(--ink-soft);
+    font-size: clamp(1rem, 1.25vw, 1.16rem);
+    line-height: 1.65;
+    text-wrap: pretty;
+}
+
+.note {
+    margin-top: 1rem;
+    color: var(--muted);
+    font-size: 0.92rem;
+}
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 50px;
+    padding: 0 1.4rem;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-family: var(--font-body);
+    font-size: 0.95rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1;
+    text-decoration: none;
+    cursor: pointer;
+    will-change: transform;
+    transition:
+        transform 0.3s var(--ease-out),
+        box-shadow 0.3s var(--ease-out),
+        background-color 0.3s var(--ease-out),
+        border-color 0.3s var(--ease-out);
+}
+
+.btn:hover {
+    transform: translateY(-2px);
+    background: color-mix(in srgb, var(--accent) 88%, white);
+    box-shadow: 0 16px 36px -18px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+.btn:active {
+    transform: translateY(0) scale(0.99);
+}
+
+.btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
+.btn--ghost {
+    background: transparent;
+    border-color: var(--line-strong);
+    color: var(--ink);
+}
+
+.btn--ghost:hover {
+    background: var(--surface-2);
+    border-color: var(--muted);
+    box-shadow: none;
+}
+
+.btn--small {
+    min-height: 42px;
+    padding: 0 1.05rem;
+    border-radius: 10px;
+    font-size: 0.88rem;
+}
+
+.chip {
+    appearance: none;
+    min-height: 44px;
+    padding: 0.45rem 0.85rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ink-soft);
+    font-family: var(--font-body);
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition:
+        transform 0.25s var(--ease-out),
+        background-color 0.25s var(--ease-out),
+        border-color 0.25s var(--ease-out),
+        color 0.25s var(--ease-out);
+}
+
+.chip:hover {
+    transform: translateY(-1px);
+    border-color: var(--line-strong);
+    color: var(--ink);
+}
+
+.chip.is-active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+}
+
+.brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    font-family: var(--font-display);
+    font-size: 1.35rem;
+    letter-spacing: 0.01em;
+    line-height: 1;
+    text-decoration: none;
+}
+
+.brand img {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+}
+
+.brand:hover span {
+    color: var(--accent);
+}
+
+.brand span {
+    transition: color 0.25s var(--ease-out);
+}
+
+.text-link {
+    color: var(--ink-soft);
+    text-decoration: none;
+    text-underline-offset: 0.25em;
+}
+
+.text-link:hover {
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+}
+
+@keyframes ticker {
+    to {
+        transform: translate3d(-50%, 0, 0);
+    }
+}
+
+@keyframes seal {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes eq-bounce {
+    from {
+        transform: scaleY(0.25);
+    }
+    to {
+        transform: scaleY(1);
+    }
+}

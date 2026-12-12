@@ -25,10 +25,24 @@ use crate::db::schema::{
 };
 use crate::models::{
     Album, AppSettings, Artist, CustomPlaylist, Folder, Genre, LibrarySnapshot, Playlist,
-    SyncTrackStats, Track,
+    SimilarTrack, SyncTrackStats, Track, TrackAnalysis,
 };
 
 pub use crate::db::indexer::Indexer;
+
+/// Partial SHA-256 (first + last 64 KiB + length) used as the path-independent
+/// identity for a recording: a folder rename keeps the same hash.
+pub(crate) fn audio_hash_for_path(path: &Path) -> Option<String> {
+    crate::sync::manifest::compute_partial_sha256(path).ok()
+}
+
+/// Lyrics persisted in the app-private store (Android cannot write a `.lrc`
+/// beside `/Music`, and synced tracks keep their identity across renames).
+#[derive(Debug, Clone)]
+pub struct StoredLyrics {
+    pub lrc: String,
+    pub source: String,
+}
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -349,6 +363,10 @@ const TRACK_SELECT_SQL: &str = "SELECT
     t.ReplayGainAlbumPeak
  FROM Track t";
 
+const ANALYSIS_COLUMNS: &str = "a.AudioHash, a.TrackPath, a.FileSize, a.FileMtime, a.Bpm,
+    a.KeyRoot, a.Mode, a.Energy, a.Arousal, a.Valence, a.MoodLabel, a.MoodSource,
+    a.MoodConfidence, a.FeaturesJson, a.Sampled, a.AnalyzerVersion, a.AnalyzedAt";
+
 /// Manages the SQLite `Ciacco.db` connection, queries, playlists, and v2
 /// settings JSON.
 #[derive(Clone)]
@@ -659,7 +677,17 @@ impl Database {
         Ok(tracks)
     }
 
-    #[cfg(test)]
+    pub fn count_tracks(&self) -> DbResult<u64> {
+        let conn = self.lock_conn()?;
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM Track t
+             WHERE (t.IndexingSuccess IS NULL OR t.IndexingSuccess = 1)",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(count as u64)
+    }
+
     pub fn get_track_by_id(&self, track_id: i64) -> DbResult<Option<Track>> {
         let conn = self.lock_conn()?;
         let sql = format!("{TRACK_SELECT_SQL} WHERE t.TrackID = ?1");
@@ -669,7 +697,6 @@ impl Database {
         Ok(track)
     }
 
-    #[cfg(test)]
     pub fn get_track_by_path(&self, path: &str) -> DbResult<Option<Track>> {
         let sp = safe_path(path);
         let conn = self.lock_conn()?;
@@ -678,6 +705,228 @@ impl Database {
             .query_row(&sql, params![sp], |row| self.map_track_row(row))
             .optional()?;
         Ok(track)
+    }
+
+    pub fn get_audio_hash(&self, track_id: i64) -> DbResult<Option<String>> {
+        let conn = self.lock_conn()?;
+        let hash = conn
+            .query_row(
+                "SELECT AudioHash FROM Track WHERE TrackID = ?1",
+                params![track_id],
+                |row| col_opt_string(row, 0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|hash| !hash.is_empty());
+        Ok(hash)
+    }
+
+    pub fn set_has_lyrics(&self, track_id: i64, has_lyrics: bool) -> DbResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE Track SET HasLyrics = ?1 WHERE TrackID = ?2",
+            params![if has_lyrics { 1 } else { 0 }, track_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_app_lyrics(&self, audio_hash: &str) -> DbResult<Option<StoredLyrics>> {
+        let conn = self.lock_conn()?;
+        Ok(conn
+            .query_row(
+                "SELECT Lrc, Source FROM Lyrics WHERE AudioHash = ?1",
+                params![audio_hash],
+                |row| {
+                    Ok(StoredLyrics {
+                        lrc: col_string(row, 0)?,
+                        source: col_string(row, 1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    pub fn save_app_lyrics(
+        &self,
+        audio_hash: &str,
+        track_path: &str,
+        lrc: &str,
+        source: &str,
+    ) -> DbResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO Lyrics (AudioHash, TrackPath, Lrc, Source, UpdatedAt)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(AudioHash) DO UPDATE SET
+                 TrackPath = excluded.TrackPath,
+                 Lrc = excluded.Lrc,
+                 Source = excluded.Source,
+                 UpdatedAt = excluded.UpdatedAt",
+            params![audio_hash, safe_path(track_path), lrc, source, now_millis()],
+        )?;
+        Ok(())
+    }
+
+    /// Fills `AudioHash` for rows indexed by older builds, one bounded batch at a
+    /// time. Hashing happens outside the connection lock so playback stats and the
+    /// indexer keep writing. Unreadable files get `''` so they are not retried
+    /// until the next scan rewrites the row.
+    pub fn backfill_audio_hashes(&self) -> DbResult<usize> {
+        const BATCH: i64 = 32;
+        let mut filled = 0usize;
+        loop {
+            let batch: Vec<(i64, String)> = {
+                let conn = self.lock_conn()?;
+                let mut stmt = conn.prepare(
+                    "SELECT TrackID, Path FROM Track
+                     WHERE AudioHash IS NULL AND COALESCE(Path, '') <> ''
+                     ORDER BY TrackID LIMIT ?1",
+                )?;
+                let rows = stmt.query_map(params![BATCH], |row| {
+                    Ok((col_i64(row, 0)?, col_string(row, 1)?))
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            if batch.is_empty() {
+                break;
+            }
+            for (track_id, path) in batch {
+                let hash = audio_hash_for_path(Path::new(&path));
+                let conn = self.lock_conn()?;
+                match hash {
+                    Some(hash) => {
+                        filled += conn.execute(
+                            "UPDATE Track SET AudioHash = ?1,
+                                HasLyrics = CASE
+                                    WHEN COALESCE(HasLyrics, 0) = 1
+                                      OR EXISTS (SELECT 1 FROM Lyrics WHERE AudioHash = ?1)
+                                    THEN 1 ELSE 0 END
+                             WHERE TrackID = ?2 AND (AudioHash IS NULL OR AudioHash = '')",
+                            params![hash, track_id],
+                        )?;
+                    }
+                    None => {
+                        conn.execute(
+                            "UPDATE Track SET AudioHash = ''
+                             WHERE TrackID = ?1 AND (AudioHash IS NULL OR AudioHash = '')",
+                            params![track_id],
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(filled)
+    }
+
+    pub fn set_audio_hash(&self, track_id: i64, audio_hash: &str) -> DbResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE Track SET AudioHash = ?1 WHERE TrackID = ?2",
+            params![audio_hash, track_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_track_analysis(&self, analysis: &TrackAnalysis) -> DbResult<()> {
+        let features = serde_json::to_string(&analysis.features).unwrap_or_else(|_| "{}".into());
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "INSERT INTO TrackAnalysis (
+                 AudioHash, TrackPath, FileSize, FileMtime, Bpm, KeyRoot, Mode,
+                 Energy, Arousal, Valence, MoodLabel, MoodSource, MoodConfidence,
+                 FeaturesJson, Sampled, AnalyzerVersion, AnalyzedAt
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+             ON CONFLICT(AudioHash) DO UPDATE SET
+                 TrackPath = excluded.TrackPath,
+                 FileSize = excluded.FileSize,
+                 FileMtime = excluded.FileMtime,
+                 Bpm = excluded.Bpm,
+                 KeyRoot = excluded.KeyRoot,
+                 Mode = excluded.Mode,
+                 Energy = excluded.Energy,
+                 Arousal = excluded.Arousal,
+                 Valence = excluded.Valence,
+                 MoodLabel = excluded.MoodLabel,
+                 MoodSource = excluded.MoodSource,
+                 MoodConfidence = excluded.MoodConfidence,
+                 FeaturesJson = excluded.FeaturesJson,
+                 Sampled = excluded.Sampled,
+                 AnalyzerVersion = excluded.AnalyzerVersion,
+                 AnalyzedAt = excluded.AnalyzedAt",
+            params![
+                analysis.audio_hash,
+                analysis.track_path,
+                analysis.file_size,
+                analysis.file_mtime,
+                analysis.bpm as f64,
+                analysis.key_root as i64,
+                analysis.mode,
+                analysis.energy as f64,
+                analysis.arousal as f64,
+                analysis.valence as f64,
+                analysis.mood_label,
+                analysis.mood_source,
+                analysis.mood_confidence as f64,
+                features,
+                if analysis.sampled { 1 } else { 0 },
+                analysis.analyzer_version as i64,
+                analysis.analyzed_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_track_analysis(&self, audio_hash: &str) -> DbResult<Option<TrackAnalysis>> {
+        let conn = self.lock_conn()?;
+        let sql = format!("SELECT {ANALYSIS_COLUMNS} FROM TrackAnalysis a WHERE a.AudioHash = ?1");
+        Ok(conn
+            .query_row(&sql, params![audio_hash], |row| map_analysis_row(row, 0))
+            .optional()?)
+    }
+
+    fn analyses_by_track_id(&self) -> DbResult<HashMap<i64, TrackAnalysis>> {
+        let conn = self.lock_conn()?;
+        let sql = format!(
+            "SELECT t.TrackID, {ANALYSIS_COLUMNS}
+             FROM TrackAnalysis a
+             JOIN Track t ON t.AudioHash = a.AudioHash
+             WHERE COALESCE(t.IndexingSuccess, 1) = 1"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |row| Ok((col_i64(row, 0)?, map_analysis_row(row, 1)?)))?;
+        let mut analyses = HashMap::new();
+        for row in rows {
+            let (track_id, analysis) = row?;
+            analyses.insert(track_id, analysis);
+        }
+        Ok(analyses)
+    }
+
+    /// Ranks the library against one track: DSP features when both have an
+    /// analysis, plus metadata and the user's own usage signals.
+    pub fn find_similar_tracks(&self, track_id: i64, limit: usize) -> DbResult<Vec<SimilarTrack>> {
+        let Some(target) = self.get_track_by_id(track_id)? else {
+            return Ok(Vec::new());
+        };
+        let tracks = self.get_tracks(None)?;
+        let analyses = self.analyses_by_track_id()?;
+        let target_analysis = analyses.get(&track_id);
+        let mut scored: Vec<SimilarTrack> = tracks
+            .into_iter()
+            .filter(|track| track.id != track_id)
+            .map(|track| {
+                let score =
+                    similarity_score(&target, target_analysis, &track, analyses.get(&track.id));
+                SimilarTrack { track, score }
+            })
+            .collect();
+        scored.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        scored.truncate(limit.clamp(1, 200));
+        Ok(scored)
     }
 
     fn map_track_row(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
@@ -1430,7 +1679,9 @@ impl Database {
                     DiscCount = ?16,
                     Duration = ?17,
                     Year = ?18,
-                    HasLyrics = ?19,
+                    HasLyrics = CASE
+                        WHEN ?19 = 1 OR EXISTS (SELECT 1 FROM Lyrics WHERE AudioHash = ?27)
+                        THEN 1 ELSE 0 END,
                     DateFileCreated = ?20,
                     DateLastSynced = ?21,
                     DateFileModified = ?22,
@@ -1442,8 +1693,9 @@ impl Database {
                     ReplayGainTrackPeak = ?24,
                     ReplayGainAlbumGain = ?25,
                     ReplayGainAlbumPeak = ?26,
-                    ArtistsKey = ?27
-                 WHERE TrackID = ?28",
+                    AudioHash = COALESCE(?27, AudioHash),
+                    ArtistsKey = ?28
+                 WHERE TrackID = ?29",
             )?;
             let mut insert_track_stmt = tx.prepare(
                 "INSERT INTO Track (
@@ -1455,12 +1707,14 @@ impl Database {
                     NeedsIndexing, NeedsAlbumArtworkIndexing, IndexingSuccess, IndexingFailureReason,
                     Rating, Love, PlayCount, SkipCount, DateLastPlayed,
                     NewRating, ReplayGainTrackGain, ReplayGainTrackPeak,
-                    ReplayGainAlbumGain, ReplayGainAlbumPeak, ArtistsKey
+                    ReplayGainAlbumGain, ReplayGainAlbumPeak, ArtistsKey, AudioHash
                 ) VALUES (
                     ?1, ?2, ?3, ?4, ?5,
                     ?6, ?7, ?8, ?9, ?10,
                     ?11, ?12, ?13, ?14, ?15,
-                    ?16, ?17, ?18, ?19, ?20,
+                    ?16, ?17, ?18, ?19,
+                    CASE WHEN ?20 = 1 OR EXISTS (SELECT 1 FROM Lyrics WHERE AudioHash = ?30)
+                         THEN 1 ELSE 0 END,
                     ?21, ?22, ?23, ?24,
                     0, 0, 1, NULL,
                     COALESCE((SELECT Rating FROM TrackStatistic WHERE SafePath = ?7 LIMIT 1), 0),
@@ -1470,7 +1724,7 @@ impl Database {
                     COALESCE((SELECT DateLastPlayed FROM TrackStatistic WHERE SafePath = ?7 LIMIT 1), 0),
                     COALESCE((SELECT NewRating FROM TrackStatistic WHERE SafePath = ?7 LIMIT 1),
                              (SELECT Rating * 2 FROM TrackStatistic WHERE SafePath = ?7 LIMIT 1), 0), ?25, ?26,
-                    ?27, ?28, ?29
+                    ?27, ?28, ?29, ?30
                 )",
             )?;
             let mut check_link_stmt = tx.prepare(
@@ -1522,6 +1776,7 @@ impl Database {
                         data.replay_gain_track_peak,
                         data.replay_gain_album_gain,
                         data.replay_gain_album_peak,
+                        data.audio_hash,
                         data.artists_key,
                         id,
                     ])?;
@@ -1557,6 +1812,7 @@ impl Database {
                         data.replay_gain_album_gain,
                         data.replay_gain_album_peak,
                         data.artists_key,
+                        data.audio_hash,
                     ])?;
                     tx.last_insert_rowid()
                 };
@@ -1782,6 +2038,99 @@ fn track_matches_query(track: &Track, query: &str) -> bool {
             .genres
             .iter()
             .any(|g| g.to_lowercase().contains(query))
+}
+
+fn map_analysis_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<TrackAnalysis> {
+    let key_root = col_i64(row, offset + 5)?.clamp(0, 11) as u8;
+    let mode = col_string(row, offset + 6)?;
+    let features_json = col_string(row, offset + 13)?;
+    Ok(TrackAnalysis {
+        audio_hash: col_string(row, offset)?,
+        track_path: col_string(row, offset + 1)?,
+        file_size: col_i64(row, offset + 2)?,
+        file_mtime: col_i64(row, offset + 3)?,
+        bpm: row.get::<_, f64>(offset + 4)? as f32,
+        key_root,
+        key: crate::models::key_label(key_root, &mode),
+        mode,
+        energy: row.get::<_, f64>(offset + 7)? as f32,
+        arousal: row.get::<_, f64>(offset + 8)? as f32,
+        valence: row.get::<_, f64>(offset + 9)? as f32,
+        mood_label: col_string(row, offset + 10)?,
+        mood_source: col_string(row, offset + 11)?,
+        mood_confidence: row.get::<_, f64>(offset + 12)? as f32,
+        features: serde_json::from_str(&features_json).unwrap_or_default(),
+        sampled: col_bool(row, offset + 14)?,
+        analyzer_version: col_u32(row, offset + 15)?,
+        analyzed_at: col_i64(row, offset + 16)?,
+    })
+}
+
+fn analysis_vector(analysis: &TrackAnalysis) -> [f32; 6] {
+    [
+        (analysis.bpm / 200.0).clamp(0.0, 1.0),
+        analysis.energy,
+        analysis.valence,
+        analysis.arousal,
+        (analysis.features.spectral_centroid.max(1.0).log2() / 12.0).clamp(0.0, 1.0),
+        (analysis.features.spectral_flux * 8.0).clamp(0.0, 1.0),
+    ]
+}
+
+fn feature_similarity(a: &TrackAnalysis, b: &TrackAnalysis) -> f32 {
+    let a = analysis_vector(a);
+    let b = analysis_vector(b);
+    let distance = a
+        .iter()
+        .zip(b.iter())
+        .map(|(x, y)| (x - y) * (x - y))
+        .sum::<f32>()
+        .sqrt()
+        / (a.len() as f32).sqrt();
+    (1.0 - distance).clamp(0.0, 1.0)
+}
+
+fn metadata_similarity(a: &Track, b: &Track) -> f32 {
+    let same_artist = a
+        .artists
+        .iter()
+        .any(|x| b.artists.iter().any(|y| x.eq_ignore_ascii_case(y)));
+    let same_genre = a
+        .genres
+        .iter()
+        .any(|x| b.genres.iter().any(|y| x.eq_ignore_ascii_case(y)));
+    let same_album = !a.album_key.is_empty() && a.album_key == b.album_key;
+    let year = match (a.year, b.year) {
+        (0, _) | (_, 0) => 0.0,
+        (x, y) => 1.0 - (x.abs_diff(y) as f32 / 20.0).min(1.0),
+    };
+    0.5 * if same_artist { 1.0 } else { 0.0 }
+        + 0.3 * if same_genre { 1.0 } else { 0.0 }
+        + 0.1 * if same_album { 1.0 } else { 0.0 }
+        + 0.1 * year
+}
+
+fn usage_similarity(track: &Track) -> f32 {
+    let love = if track.love > 0 { 1.0 } else { 0.0 };
+    let play = track.play_count.clamp(0, 20) as f32 / 20.0;
+    let skip = track.skip_count.clamp(0, 10) as f32 / 10.0;
+    (0.5 * love + 0.3 * play - 0.2 * skip).clamp(0.0, 1.0)
+}
+
+fn similarity_score(
+    target: &Track,
+    target_analysis: Option<&TrackAnalysis>,
+    candidate: &Track,
+    candidate_analysis: Option<&TrackAnalysis>,
+) -> f32 {
+    let metadata = metadata_similarity(target, candidate);
+    let usage = usage_similarity(candidate);
+    match (target_analysis, candidate_analysis) {
+        (Some(a), Some(b)) => {
+            (0.6 * feature_similarity(a, b) + 0.25 * metadata + 0.15 * usage).clamp(0.0, 1.0)
+        }
+        _ => (0.7 * metadata + 0.3 * usage).clamp(0.0, 1.0),
+    }
 }
 
 fn col_i64(row: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<i64> {

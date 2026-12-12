@@ -1,9 +1,10 @@
 <script lang="ts">
     import { createVirtualizer } from '@tanstack/svelte-virtual';
-    import { ArrowLeft, ChevronRight, Play, Search, Shuffle } from 'lucide-svelte';
+    import { ArrowLeft, ChevronRight, Play, Search, Shuffle, Tag } from 'lucide-svelte';
     import { untrack } from 'svelte';
     import { onDestroy } from 'svelte';
     import AlbumCard from '../components/AlbumCard.svelte';
+    import EmptyState from '../components/EmptyState.svelte';
     import TrackRow from '../components/TrackRow.svelte';
     import { mobileViewport } from '../mobile.svelte';
     import { appStore } from '../stores/app.svelte';
@@ -142,26 +143,36 @@
         </div>
 
         <div class="pane-scroll">
-            <button
-                class="list-row atomic-rise"
-                style="--i:0;"
-                class:selected={selectedGenre === null}
-                onclick={() => selectGenre(null)}
-            >
-                <span class="truncate">Todos los géneros</span>
-                <span class="row-right">
-                    <span class="row-count tabular-num">{genres.length}</span>
-                    <ChevronRight size={15} class="mobile-chevron" />
-                </span>
-            </button>
-
             {#if genres.length === 0 && !appStore.libraryBusy}
-                <div class="empty-inline">No se encontraron géneros.</div>
+                <div class="empty-genres">
+                    <EmptyState
+                        title="Todavía no hay géneros"
+                        description="Agrega una carpeta de música y Ciacco agrupará tus canciones por género."
+                        onaction={() => appStore.setSection('folders')}
+                    >
+                        {#snippet icon()}
+                            <Tag size={30} strokeWidth={1.3} />
+                        {/snippet}
+                    </EmptyState>
+                </div>
             {:else}
+                <button
+                    class="list-row atomic-rise"
+                    style="--i:0;"
+                    class:selected={selectedGenre === null}
+                    onclick={() => selectGenre(null)}
+                >
+                    <span class="truncate">Todos los géneros</span>
+                    <span class="row-right">
+                        <span class="row-count tabular-num">{genres.length}</span>
+                        <ChevronRight size={15} class="mobile-chevron" />
+                    </span>
+                </button>
+
                 {#each genres as genre, i (genre.name)}
                     <button
                         class="list-row atomic-rise"
-                        style="--i:{i + 1};"
+                        style="--i:{Math.min(i + 1, 9)};"
                         class:selected={selectedGenre === genre.name}
                         onclick={() => selectGenre(genre.name)}
                         ondblclick={() => {
@@ -217,21 +228,24 @@
         </div>
 
         <div class="pane-scroll album-grid-wrap">
-            {#if genreAlbums.length === 0}
-                <div class="empty-inline">No hay álbumes en este género.</div>
-            {:else}
-                <div class="album-grid">
-                    {#each genreAlbums as album (album.albumKey)}
-                        <AlbumCard
-                            {album}
-                            selected={selectedAlbumKey === album.albumKey}
-                            onopen={() => {
-                                selectedAlbumKey =
-                                    selectedAlbumKey === album.albumKey ? null : album.albumKey;
-                            }}
-                        />
-                    {/each}
-                </div>
+            <!-- Hidden on phones until a genre opens: don't mount the whole library. -->
+            {#if !isMobile || mobileDetailOpen}
+                {#if genreAlbums.length === 0}
+                    <div class="empty-inline">No hay álbumes en este género.</div>
+                {:else}
+                    <div class="album-grid">
+                        {#each genreAlbums as album (album.albumKey)}
+                            <AlbumCard
+                                {album}
+                                selected={selectedAlbumKey === album.albumKey}
+                                onopen={() => {
+                                    selectedAlbumKey =
+                                        selectedAlbumKey === album.albumKey ? null : album.albumKey;
+                                }}
+                            />
+                        {/each}
+                    </div>
+                {/if}
             {/if}
         </div>
     </div>
@@ -540,6 +554,10 @@
         color: var(--text-muted);
     }
 
+    .empty-genres {
+        padding: 16px 8px;
+    }
+
     .row-right {
         display: inline-flex;
         align-items: center;
@@ -556,17 +574,19 @@
     @media (max-width: 768px) {
         .pane-genres .pane-head {
             align-items: center;
-            padding: 14px 16px 10px;
+            padding: 16px 16px 12px;
         }
 
         .pane-genres .pane-title {
-            font-size: 28px;
-            font-weight: 700;
-            letter-spacing: -0.03em;
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+            line-height: 1.05;
         }
 
         .pane-genres .pane-kicker {
-            font-size: 9.5px;
+            display: none;
         }
 
         .mobile-search-trigger {
@@ -609,6 +629,14 @@
             min-height: 46px;
             padding: 8px 10px;
             font-size: 14px;
+        }
+
+        .empty-genres {
+            padding: 0 16px;
+        }
+
+        .clear-filter {
+            min-height: 44px;
         }
 
         :global(.mobile-chevron) {

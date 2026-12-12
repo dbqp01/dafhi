@@ -807,8 +807,10 @@
         }
 
         .pane-head {
+            flex-wrap: wrap;
             align-items: center;
-            padding: 14px 16px 10px;
+            gap: 8px 10px;
+            padding: 16px 16px 12px;
         }
 
         .pane-head::after {
@@ -816,14 +818,29 @@
             right: 16px;
         }
 
+        .head-left {
+            flex: 1 1 100%;
+        }
+
+        .head-right {
+            width: 100%;
+            justify-content: space-between;
+        }
+
+        .mobile-search-trigger {
+            margin-left: auto;
+        }
+
         .pane-kicker {
-            font-size: 9.5px;
+            display: none;
         }
 
         .pane-title {
-            font-size: 28px;
-            font-weight: 700;
-            letter-spacing: -0.03em;
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+            line-height: 1.05;
         }
 
         .mobile-search-trigger {
@@ -839,6 +856,14 @@
         .grid-scroll {
             padding: 4px 16px 28px;
             overflow-x: clip;
+        }
+
+        /* Empty album shelf reads as a start screen, not a centered placeholder. */
+        .empty-state {
+            justify-content: flex-start;
+            align-items: stretch;
+            padding: 0 16px;
+            text-align: left;
         }
 
         .skeleton-grid {
@@ -907,10 +932,13 @@
             gap: 4px;
         }
 
+        /* Matches the sheet titles the other views use. */
         .hero-meta h2 {
-            font-size: 24px;
-            font-weight: 700;
-            letter-spacing: -0.02em;
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+            line-height: 1.05;
             white-space: normal;
             text-wrap: balance;
         }
@@ -922,6 +950,16 @@
 
         .hero-sub {
             justify-content: center;
+            font-size: 12.5px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+            color: var(--text-secondary);
+        }
+
+        .hero-sub span + span::before {
+            content: ', ';
+            margin: 0;
         }
 
         .hero-actions {

@@ -410,7 +410,7 @@
                             {@render artistPortrait(artist, true)}
                             <span class="artist-card-name truncate">{artist.name}</span>
                             <span class="artist-card-meta tabular-num">
-                                {plural(artist.albumCount, 'álbum', 'álbumes')} ·
+                                {plural(artist.albumCount, 'álbum', 'álbumes')},
                                 {plural(artist.trackCount, 'canción', 'canciones')}
                             </span>
                         </button>
@@ -1447,13 +1447,22 @@
             right: 16px;
         }
 
+        /* The shared empty state mounts without a padded wrapper in this pane. */
+        .browse :global(.empty-state) {
+            padding-left: 16px;
+            padding-right: 16px;
+        }
+
         .browse-kicker {
-            font-size: 9.5px;
+            display: none;
         }
 
         .browse-title {
-            font-size: 32px;
-            letter-spacing: -0.032em;
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+            line-height: 1.05;
         }
 
         .jump-strip {
@@ -1519,13 +1528,29 @@
             width: 100%;
         }
 
+        .hero-kicker {
+            display: none;
+        }
+
         .hero-name {
+            font-family: var(--font-display);
             font-size: 32px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
         }
 
         .hero-meta {
             justify-content: center;
-            font-size: 10.5px;
+            font-size: 13px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+            color: var(--text-secondary);
+        }
+
+        .hero-meta span + span::before {
+            content: ', ';
+            margin: 0;
         }
 
         .hero-actions {

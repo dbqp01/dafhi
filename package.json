@@ -1,7 +1,7 @@
 {
     "name": "ciacco",
     "private": true,
-    "version": "4.5.0",
+    "version": "4.6.0",
     "author": "dbqp01",
     "license": "MIT",
     "type": "module",
@@ -10,7 +10,7 @@
         "build": "vite build",
         "preview": "vite preview",
         "check": "svelte-check --tsconfig ./tsconfig.json",
-        "test": "node --test src/lib/queue-math.test.mts src/lib/playlist-match.test.mts src/lib/sleep-timer.test.mts src/lib/playback-machine.test.mts",
+        "test": "node --test src/lib/queue-math.test.mts src/lib/playlist-match.test.mts src/lib/sleep-timer.test.mts src/lib/playback-machine.test.mts src/lib/lyrics-timing.test.mts src/lib/floating/compact-lyrics.test.mts src/lib/floating/floating-bounds.test.mts",
         "tauri": "tauri"
     },
     "dependencies": {

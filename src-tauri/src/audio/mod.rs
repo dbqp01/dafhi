@@ -4,6 +4,7 @@
 //! `cpal` for cross-platform audio output,
 //! and `souvlaki` for Windows SMTC / Linux MPRIS media controls.
 
+pub mod analysis;
 pub mod decoder;
 pub mod eq;
 pub mod media_controls;

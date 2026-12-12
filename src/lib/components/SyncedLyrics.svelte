@@ -11,6 +11,9 @@
         positionMs: number;
         isPlaying?: boolean;
         levelLow?: number;
+        /** Where the lyric came from and how it was timed, shown bottom-right. */
+        sourceLabel?: string;
+        sourceTitle?: string;
         onSeek: (positionMs: number) => void;
         onRefresh: () => void;
     }
@@ -21,6 +24,8 @@
         positionMs,
         isPlaying = false,
         levelLow = 0,
+        sourceLabel = '',
+        sourceTitle = '',
         onSeek,
         onRefresh,
     }: Props = $props();
@@ -469,9 +474,6 @@
                 <div class="lyrics-spacer"></div>
             </div>
         </div>
-        {#if lyrics.createdLyrics}
-            <div class="generated-pill">Letra creada localmente · revisar</div>
-        {/if}
         {#if manualScrollPaused}
             <div class="pause-pill">Desplazamiento automático en pausa</div>
         {/if}
@@ -487,6 +489,9 @@
                 <span>Buscar de nuevo</span>
             </button>
         </div>
+    {/if}
+    {#if sourceLabel && lyrics && (lyrics.lines.length > 0 || lyrics.text.trim().length > 0)}
+        <div class="lyrics-source" title={sourceTitle || sourceLabel}>{sourceLabel}</div>
     {/if}
 </div>
 
@@ -720,32 +725,33 @@
         color: var(--text-primary);
     }
 
+    .lyrics-source {
+        position: absolute;
+        right: 16px;
+        bottom: 8px;
+        max-width: 72%;
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: color-mix(in srgb, var(--bg-primary) 62%, transparent);
+        color: var(--text-secondary);
+        font-size: 11px;
+        line-height: 1.5;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        pointer-events: none;
+    }
+
     .pause-pill {
         position: absolute;
         bottom: 12px;
         right: 20px;
-        padding: 4px 10px;
-        border-radius: 999px;
+        padding: 5px 10px;
+        border-radius: 8px;
         background: var(--accent-color-muted);
         color: var(--accent-text);
         font-size: 11.5px;
         font-weight: 600;
-    }
-
-    .generated-pill {
-        position: absolute;
-        top: 10px;
-        right: 16px;
-        z-index: 2;
-        padding: 4px 9px;
-        border-radius: 999px;
-        font-size: 10.5px;
-        letter-spacing: 0.01em;
-        color: var(--text-muted);
-        background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
-        box-shadow: inset 0 0 0 1px var(--border-subtle);
-        backdrop-filter: blur(8px);
-        pointer-events: none;
     }
 
     .state-box {
@@ -806,6 +812,12 @@
 
         .plain-lyrics {
             font-size: 15.5px;
+        }
+
+        .lyrics-source {
+            right: 12px;
+            bottom: 6px;
+            font-size: 10.5px;
         }
     }
 </style>

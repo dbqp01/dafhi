@@ -3,8 +3,9 @@
  * Patches the Tauri-generated Android project (`src-tauri/gen/android`) after
  * `npx tauri android init --ci`:
  *  1. Adds required audio & foreground-service permissions and registers
- *     `PlaybackForegroundService` in `AndroidManifest.xml`.
- *  2. Generates `PlaybackForegroundService.kt` (minimal foreground media playback service).
+ *     `PlaybackForegroundService` and `SyncForegroundService` in `AndroidManifest.xml`.
+ *  2. Generates `PlaybackForegroundService.kt` (foreground media playback) and
+ *     `SyncForegroundService.kt` (dataSync transfer that survives screen-off).
  *  3. Updates `MainActivity.kt` to request `READ_MEDIA_AUDIO` (API 33+) /
  *     `READ_EXTERNAL_STORAGE` (API <= 32) at launch and start the foreground service.
  *  4. Copies the launcher icons from `src-tauri/icons/android` into the generated
@@ -83,6 +84,11 @@ function patchManifest() {
             tag: '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />',
         },
         {
+            // LAN sync downloads keep running with the screen off.
+            name: 'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+            tag: '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />',
+        },
+        {
             name: 'android.permission.POST_NOTIFICATIONS',
             tag: '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
         },
@@ -120,6 +126,25 @@ function patchManifest() {
             missingPermissions.join('\n') +
             '\n\n    ' +
             manifest.slice(applicationIdx);
+    }
+
+    if (!manifest.includes('android:name=".SyncForegroundService"')) {
+        const syncServiceBlock = [
+            '        <service',
+            '            android:name=".SyncForegroundService"',
+            '            android:foregroundServiceType="dataSync"',
+            '            android:exported="false" />',
+        ].join('\n');
+
+        const closingAppIdx = manifest.lastIndexOf('</application>');
+        if (closingAppIdx === -1) {
+            throw new Error('Could not locate </application> tag in AndroidManifest.xml');
+        }
+        manifest =
+            manifest.slice(0, closingAppIdx) +
+            syncServiceBlock +
+            '\n    ' +
+            manifest.slice(closingAppIdx);
     }
 
     if (manifest.includes('android:allowBackup="true"')) {
@@ -207,6 +232,7 @@ function patchKotlinSources() {
     const packageDir = path.dirname(mainActivityPath);
 
     const servicePath = path.join(packageDir, 'PlaybackForegroundService.kt');
+    const syncServicePath = path.join(packageDir, 'SyncForegroundService.kt');
     const serviceSource = `package ${packageName}
 
 import android.app.Notification
@@ -1029,9 +1055,294 @@ class MainActivity : TauriActivity() {
 }
 `;
 
+    const syncServiceSource = `package ${packageName}
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+
+/**
+ * Keeps a LAN music sync transfer alive while the screen is off or the WebView
+ * is destroyed. Rust drives it through updateSyncFromRust/stopSyncFromRust; the
+ * "Detener" action cancels the running transfer, and the service stops itself
+ * when Rust reports the terminal progress event.
+ */
+class SyncForegroundService : Service() {
+    companion object {
+        const val CHANNEL_ID = "dafhi_sync_channel"
+        const val NOTIFICATION_ID = 1002
+
+        const val ACTION_UPDATE = "${packageName}.ACTION_UPDATE_SYNC"
+        const val ACTION_STOP = "${packageName}.ACTION_STOP_SYNC_SERVICE"
+
+        private const val EXTRA_TITLE = "title"
+        private const val EXTRA_TEXT = "text"
+        private const val EXTRA_PROGRESS = "progress"
+        private const val EXTRA_INDETERMINATE = "indeterminate"
+
+        @JvmStatic
+        external fun nativeOnCancel()
+
+        @Volatile
+        private var instance: SyncForegroundService? = null
+
+        // A terminal event can arrive while startForegroundService() is still
+        // queued. Stopping there would crash the process (Service never called
+        // startForeground), so onStartCommand stops it right after promoting.
+        @Volatile
+        private var stopPending = false
+
+        private fun safeNativeCancel() {
+            try {
+                nativeOnCancel()
+            } catch (_: Throwable) {
+                // Native library not loaded yet or shutting down.
+            }
+        }
+
+        @JvmStatic
+        fun updateSyncFromRust(
+            context: Context,
+            title: String,
+            text: String,
+            progress: Int,
+            indeterminate: Boolean,
+        ) {
+            try {
+                val appCtx = context.applicationContext ?: context
+                val intent = Intent(appCtx, SyncForegroundService::class.java).apply {
+                    action = ACTION_UPDATE
+                    putExtra(EXTRA_TITLE, title)
+                    putExtra(EXTRA_TEXT, text)
+                    putExtra(EXTRA_PROGRESS, progress)
+                    putExtra(EXTRA_INDETERMINATE, indeterminate)
+                }
+                val live = instance
+                if (live != null) {
+                    live.onStartCommand(intent, 0, 0)
+                } else {
+                    stopPending = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        appCtx.startForegroundService(intent)
+                    } else {
+                        appCtx.startService(intent)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Ignore OS background/foreground service restrictions.
+            }
+        }
+
+        @JvmStatic
+        fun stopSyncFromRust(context: Context) {
+            try {
+                val live = instance
+                if (live != null && live.promoted) {
+                    live.handleStop()
+                } else {
+                    // Never stopService()/stopSelf() before startForeground();
+                    // Android kills the process for it.
+                    stopPending = true
+                }
+            } catch (_: Throwable) {
+                // Ignore cleanup errors.
+            }
+        }
+    }
+
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    @Volatile
+    private var promoted = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        createNotificationChannel()
+        try {
+            val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            // A foreground service alone does not keep the CPU awake; without
+            // this the transfer freezes once the screen turns off.
+            wakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Ciacco:Sync")?.apply {
+                setReferenceCounted(false)
+                acquire(6 * 60 * 60 * 1000L)
+            }
+        } catch (_: Throwable) {
+            wakeLock = null
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            // Rust polls the cancel flag every ~250 ms; keep the process
+            // protected until it reports the terminal event, which calls stopSyncFromRust.
+            safeNativeCancel()
+            try {
+                getSystemService(NotificationManager::class.java)?.notify(
+                    NOTIFICATION_ID,
+                    buildNotification("Sincronizando música", "Cancelando…", 0, true),
+                )
+            } catch (_: Throwable) {
+                // Ignore notification update errors.
+            }
+            return START_NOT_STICKY
+        }
+
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Sincronizando música"
+        val text = intent?.getStringExtra(EXTRA_TEXT) ?: ""
+        val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
+        val indeterminate = intent?.getBooleanExtra(EXTRA_INDETERMINATE, false) ?: false
+
+        try {
+            val notification = buildNotification(title, text, progress, indeterminate)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (_: Throwable) {
+            // Ignore OEM foreground restrictions.
+        }
+        promoted = true
+        if (stopPending) {
+            stopPending = false
+            handleStop()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15+ caps dataSync at 6 h/day; without stopping here the OS
+        // kills the app with RemoteServiceException.
+        safeNativeCancel()
+        handleStop()
+    }
+
+    override fun onDestroy() {
+        instance = null
+        try {
+            wakeLock?.release()
+        } catch (_: Throwable) {
+            // Ignore wake lock release errors.
+        }
+        wakeLock = null
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        } catch (_: Throwable) {
+            // Ignore notification cleanup errors.
+        }
+        super.onDestroy()
+    }
+
+    private fun handleStop() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {
+            // Ignore stopForeground errors.
+        }
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        } catch (_: Throwable) {
+            // Ignore notification cleanup errors.
+        }
+        stopSelf()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Sincronización",
+                NotificationManager.IMPORTANCE_LOW,
+            )
+            channel.setShowBadge(false)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(
+        title: String,
+        text: String,
+        progress: Int,
+        indeterminate: Boolean,
+    ): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            Notification.Builder(this)
+        }
+        builder
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(applicationInfo.icon)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(contentIntent())
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+                    "Detener",
+                    stopIntent(),
+                ).build(),
+            )
+        if (indeterminate) {
+            builder.setProgress(0, 0, true)
+        } else {
+            builder.setProgress(100, progress.coerceIn(0, 100), false)
+        }
+        return builder.build()
+    }
+
+    private fun contentIntent(): PendingIntent? = try {
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+        if (launch == null) {
+            null
+        } else {
+            PendingIntent.getActivity(
+                this,
+                0,
+                launch,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun stopIntent(): PendingIntent = PendingIntent.getService(
+        this,
+        1,
+        Intent(this, SyncForegroundService::class.java).apply { action = ACTION_STOP },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+}
+`;
+
     fs.writeFileSync(servicePath, serviceSource, 'utf8');
+    fs.writeFileSync(syncServicePath, syncServiceSource, 'utf8');
     fs.writeFileSync(mainActivityPath, mainActivitySource, 'utf8');
     console.log(`[patch-android] Wrote ${path.relative(repoRoot, servicePath)}`);
+    console.log(`[patch-android] Wrote ${path.relative(repoRoot, syncServicePath)}`);
     console.log(`[patch-android] Updated ${path.relative(repoRoot, mainActivityPath)}`);
 }
 
@@ -1098,6 +1409,8 @@ function patchProguardKeepRules() {
     const keepRules = [
         '-keep class com.dbqp01.dafhi.PlaybackForegroundService { *; }',
         '-keep class com.dbqp01.dafhi.PlaybackForegroundService$Companion { *; }',
+        '-keep class com.dbqp01.dafhi.SyncForegroundService { *; }',
+        '-keep class com.dbqp01.dafhi.SyncForegroundService$Companion { *; }',
         '-keep class com.dbqp01.dafhi.MainActivity { *; }',
         '-keep class com.dbqp01.dafhi.MainActivity$Companion { *; }',
     ];

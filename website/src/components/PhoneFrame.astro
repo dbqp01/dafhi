@@ -1,0 +1,59 @@
+---
+const tiles = [
+    { cover: '/assets/covers/cover-09.webp', label: 'Recientes' },
+    { cover: '/assets/covers/cover-10.webp', label: 'Playlists' },
+    { cover: '/assets/covers/cover-11.webp', label: 'Álbumes' },
+    { cover: '/assets/covers/cover-12.webp', label: 'Artistas' },
+];
+---
+
+<div class="phone" aria-hidden="true">
+    <div class="phone__screen">
+        <div class="phone__status">
+            <span>21:14</span>
+            <span class="phone__net">5G</span>
+        </div>
+
+        <div class="phone__head">
+            <div>
+                <p class="phone__hello">Buenas noches</p>
+                <p class="phone__sub">Tu música, sin cuenta.</p>
+            </div>
+            <img src="/assets/ciacco-mark.png" alt="" width="22" height="22" />
+        </div>
+
+        <div class="phone__now">
+            <img class="phone__art" src="/assets/covers/cover-07.webp" alt="" width="64" height="64" />
+            <div class="phone__now-copy">
+                <p class="phone__title">Se Va</p>
+                <p class="phone__artist">Cyclo, Rida</p>
+            </div>
+            <div class="phone__lyric">
+                <span class="is-lit">Si</span> <span class="is-lit">la</span> <span class="is-lit">noche</span> <span>se</span> <span>apaga,</span> <span>la</span> <span>voz</span>
+            </div>
+            <div class="phone__progress"><span></span></div>
+        </div>
+
+        <div class="phone__grid">
+            {tiles.map((tile) => (
+                <div class="phone__tile">
+                    <img src={tile.cover} alt="" width="60" height="60" loading="lazy" />
+                    <span>{tile.label}</span>
+                </div>
+            ))}
+        </div>
+
+        <div class="phone__mini">
+            <img src="/assets/covers/cover-07.webp" alt="" width="26" height="26" />
+            <span class="phone__mini-copy"><strong>Se Va</strong><small>Cyclo, Rida</small></span>
+            <span class="phone__mini-play"><svg viewBox="0 0 24 24"><path d="M9 6.5v11l9-5.5Z" /></svg></span>
+        </div>
+
+        <div class="phone__tabs">
+            <span class="is-active"><svg viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1Z" /></svg></span>
+            <span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.4" /></svg></span>
+            <span><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg></span>
+            <span><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg></span>
+        </div>
+    </div>
+</div>

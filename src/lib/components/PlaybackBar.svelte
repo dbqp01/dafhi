@@ -143,12 +143,11 @@
         ></div>
     {/if}
     {#if mode === 'collection' && track && mobileViewport.current}
-        <!-- Mobile floating mini bar (<= 768px only); hidden until something plays. -->
-        <div class="mobile-mini-strip" class:playing={isPlaying}>
-            <div class="mini-bloom" aria-hidden="true"></div>
+        <!-- Mobile mini bar (<= 768px only); hidden until something plays. -->
+        <div class="mobile-mini-strip">
             <button
                 class="mini-strip-main"
-                aria-label="Abrir reproducción"
+                aria-label={`Abrir reproducción: ${formatCompactTrackTitle(track.title, track.fileName)}, ${formatCompactTrackArtist(track)}`}
                 onclick={() => appStore.openNowPlaying()}
             >
                 <div class="mini-cover">
@@ -965,7 +964,7 @@
         left: 50%;
         transform: translateX(-50%);
         padding: 4px 8px;
-        border-radius: 999px;
+        border-radius: 6px;
         font-size: 11.5px;
         font-weight: 600;
         font-variant-numeric: tabular-nums;
@@ -1040,11 +1039,12 @@
     }
 
     @media (max-width: 768px) {
-        /* Floating glass capsule that inherits the live album bloom above the bottom nav. */
+        /* Docked mini player: it sits on the nav instead of floating over the page. */
         .playback-pane.mode-collection {
             height: var(--mobile-mini-bar-height);
-            padding: 4px 10px 6px;
-            background: transparent;
+            padding: 0 12px;
+            background: var(--bg-footer);
+            border-top: 1px solid var(--border-subtle);
         }
 
         .playback-pane.mode-collection .controls-row {
@@ -1062,57 +1062,22 @@
             height: 100%;
             width: 100%;
             position: relative;
-            isolation: isolate;
             overflow: hidden;
-            gap: 8px;
-            padding: 0 10px;
-            border-radius: var(--radius-xl);
-            background: var(--bg-primary);
-            border: 1px solid var(--border-strong);
-            box-shadow: var(--shadow-md);
+            gap: 10px;
+            padding: 0;
+            background: transparent;
             /* The strip only mounts on the first play; it rises into place once. */
             animation: dp-sheet-up 220ms var(--ease-out-quart) both;
         }
 
-        .mini-bloom {
-            position: absolute;
-            inset: -36%;
-            z-index: -1;
-            pointer-events: none;
-            background:
-                radial-gradient(
-                    circle at 18% 50%,
-                    color-mix(in oklab, var(--bloom-low) 44%, transparent) 0%,
-                    color-mix(in oklab, var(--bloom-low) 16%, transparent) 38%,
-                    transparent 68%
-                ),
-                radial-gradient(
-                    circle at 76% 42%,
-                    color-mix(in oklab, var(--bloom-mid) 36%, transparent) 0%,
-                    color-mix(in oklab, var(--bloom-mid) 12%, transparent) 38%,
-                    transparent 68%
-                ),
-                radial-gradient(
-                    circle at 50% 88%,
-                    color-mix(in oklab, var(--bloom-high) 28%, transparent) 0%,
-                    transparent 64%
-                );
-            opacity: 0.62;
-            transition: opacity 320ms var(--ease-out-soft);
+        .mini-strip-main:focus-visible,
+        .mini-ctrl-btn:focus-visible {
+            outline: 2px solid var(--accent-ring);
+            outline-offset: 2px;
         }
 
-        .mobile-mini-strip.playing .mini-bloom {
-            opacity: 0.92;
-            animation: mini-bloom-drift 4.4s ease-in-out infinite alternate;
-        }
-
-        @keyframes mini-bloom-drift {
-            from {
-                transform: translate3d(-6%, 0, 0) scale(0.96);
-            }
-            to {
-                transform: translate3d(6%, 0, 0) scale(1.06);
-            }
+        .mini-strip-main {
+            border-radius: 10px;
         }
 
         .mini-progress-track {

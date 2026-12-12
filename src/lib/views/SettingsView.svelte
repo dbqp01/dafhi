@@ -22,7 +22,15 @@
         Wifi,
         X,
     } from 'lucide-svelte';
-    import { isTauriRuntime, listOutputDevicesCmd, openExternalUrl, pickFolder } from '../api';
+    import {
+        installedWallpaperTargetCmd,
+        installWallpaperProjectCmd,
+        isTauriRuntime,
+        listOutputDevicesCmd,
+        openExternalUrl,
+        pickFolder,
+        revealInFolderCmd,
+    } from '../api';
     import { THEME_PRESETS } from '../color';
     import { runColorWaveTransition } from '../color-burst';
     import FolderPickerModal from '../components/FolderPickerModal.svelte';
@@ -74,11 +82,14 @@
     let newFolderPath = $state('');
     let pickerOpen = $state(false);
     let showManualPath = $state(false);
+    let wallpaperPath = $state<string | null>(null);
+    let installingWallpaper = $state(false);
     let syncPairingUrl = $state('');
     let syncToken = $state('');
     let scanningQr = $state(false);
-    let copiedField = $state<'url' | 'token' | null>(null);
+    let copiedField = $state<'url' | 'token' | 'wan' | null>(null);
     let copyTimer: ReturnType<typeof setTimeout> | null = null;
+    let wanPollTimer: ReturnType<typeof setInterval> | null = null;
 
     // Android back closes the folder picker modal (rendered at every width) first.
     const viewBack = (): boolean => {
@@ -93,11 +104,20 @@
             clearTimeout(copyTimer);
             copyTimer = null;
         }
+        if (wanPollTimer) {
+            clearInterval(wanPollTimer);
+            wanPollTimer = null;
+        }
     });
     onMount(() => {
         // Auto-start may finish after the shell's initial status read; refresh so
         // the QR card appears without toggling the server off and on.
         void appStore.refreshLanSyncStatus();
+        // The router mapping lands seconds after the server starts (and may renew).
+        wanPollTimer = setInterval(() => {
+            if (document.hidden) return;
+            if (appStore.syncServer.running) void appStore.refreshLanSyncStatus();
+        }, 5000);
         void (async () => {
             const saved = await appStore.loadSyncPairing();
             if (saved) {
@@ -105,6 +125,13 @@
                 syncToken = saved.token;
             }
         })();
+        if (isTauriRuntime()) {
+            void installedWallpaperTargetCmd()
+                .then((path) => {
+                    wallpaperPath = path;
+                })
+                .catch(() => {});
+        }
     });
 
     // User-pickable accent values (data, not styling).
@@ -368,6 +395,38 @@
         if (picked.path) await appStore.addMusicFolder(picked.path);
     }
 
+    async function handleInstallWallpaper() {
+        if (installingWallpaper) return;
+        const picked = await pickFolder();
+        if (picked.useModal) {
+            appStore.showToast('El wallpaper se instala desde la app de escritorio');
+            return;
+        }
+        if (!picked.path) return;
+        installingWallpaper = true;
+        try {
+            wallpaperPath = await installWallpaperProjectCmd(picked.path);
+            appStore.showToast('Wallpaper instalado. Importá index.html en Wallpaper Engine');
+        } catch (error) {
+            appStore.showToast(
+                error instanceof Error ? error.message : 'No se pudo instalar el wallpaper',
+                undefined,
+                4000,
+            );
+        } finally {
+            installingWallpaper = false;
+        }
+    }
+
+    async function revealWallpaperFolder() {
+        if (!wallpaperPath) return;
+        try {
+            await revealInFolderCmd(wallpaperPath);
+        } catch {
+            appStore.showToast('No se pudo abrir la carpeta');
+        }
+    }
+
     function formatBytes(bytes: number): string {
         if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
         const mb = bytes / (1024 * 1024);
@@ -419,7 +478,7 @@
         }
     }
 
-    async function copySyncValue(field: 'url' | 'token', value: string | null) {
+    async function copySyncValue(field: 'url' | 'token' | 'wan', value: string | null) {
         if (!value) return;
         try {
             await navigator.clipboard?.writeText(value);
@@ -429,7 +488,13 @@
                 copiedField = null;
                 copyTimer = null;
             }, 1800);
-            appStore.showToast(field === 'url' ? 'URL copiada' : 'Token copiado');
+            appStore.showToast(
+                field === 'url'
+                    ? 'URL copiada'
+                    : field === 'wan'
+                      ? 'URL pública copiada'
+                      : 'Token copiado',
+            );
         } catch {
             appStore.showToast('No se pudo copiar al portapapeles');
         }
@@ -439,7 +504,15 @@
         if (!isTauriRuntime() || scanningQr) return;
         scanningQr = true;
         try {
-            const { scan, Format } = await import('@tauri-apps/plugin-barcode-scanner');
+            const { scan, requestPermissions, Format } = await import(
+                '@tauri-apps/plugin-barcode-scanner'
+            );
+            // scan() refuses to open the camera unless the permission was granted first.
+            const permission = await requestPermissions();
+            if (permission !== 'granted') {
+                appStore.showToast('Permite la cámara para escanear el QR del PC');
+                return;
+            }
             const scanned = await scan({ formats: [Format.QRCode] });
             const content = scanned?.content?.trim();
             if (!content) return;
@@ -689,6 +762,59 @@
                                 </div>
                             </div>
                         </section>
+
+                        {#if !isAndroidUA}
+                            <section class="group" aria-labelledby="g-pantalla">
+                                <h2 id="g-pantalla" class="group-title">Pantalla</h2>
+                                <div class="group-surface">
+                                    <div class="row">
+                                        <div class="row-text">
+                                            <span class="row-label">Reproductor flotante</span>
+                                            <span class="row-hint">
+                                                Ventana siempre visible con portada y controles, aunque Ciacco esté minimizado
+                                            </span>
+                                        </div>
+                                        {@render toggle(
+                                            appStore.settings.floatingPlayerEnabled,
+                                            'Reproductor flotante',
+                                            (v) => void appStore.toggleFloatingPlayer(v),
+                                        )}
+                                    </div>
+                                    <div class="row row-stack">
+                                        <div class="row-text">
+                                            <span class="row-label">Wallpaper para Wallpaper Engine</span>
+                                            <span class="row-hint">
+                                                Escena web con portada, letra sincronizada, ficha de la pista y espectro reactivo. Ciacco la actualiza en vivo mientras reproduce.
+                                            </span>
+                                        </div>
+                                        <div class="wallpaper-actions">
+                                            <button
+                                                type="button"
+                                                class="text-btn"
+                                                onclick={() => void handleInstallWallpaper()}
+                                                disabled={installingWallpaper}
+                                            >
+                                                {installingWallpaper ? 'Instalando…' : 'Instalar…'}
+                                            </button>
+                                            {#if wallpaperPath}
+                                                <button
+                                                    type="button"
+                                                    class="text-btn"
+                                                    onclick={() => void revealWallpaperFolder()}
+                                                >
+                                                    Abrir carpeta
+                                                </button>
+                                            {/if}
+                                        </div>
+                                        {#if wallpaperPath}
+                                            <p class="wallpaper-path">
+                                                Instalado en <code>{wallpaperPath}</code>. En Wallpaper Engine: Editor → Crear wallpaper → Web → elegí <code>index.html</code>. Si movés la carpeta, reinstalá para reapuntar los datos en vivo.
+                                            </p>
+                                        {/if}
+                                    </div>
+                                </div>
+                            </section>
+                        {/if}
 
                         <section class="group" aria-labelledby="g-sinestesia">
                             <h2 id="g-sinestesia" class="group-title">Sinestesia y rendimiento</h2>
@@ -1447,6 +1573,57 @@
                                                     </div>
                                                 </div>
                                             {/if}
+
+                                            {#if appStore.syncServer.wanUrl}
+                                                {@const safeWanQrSvg = sanitizeQrSvg(appStore.syncServer.wanQrSvg)}
+                                                <div class="sync-copy-block">
+                                                    <span class="sync-label">
+                                                        Fuera de casa: puerta de enlace pública
+                                                    </span>
+                                                    {#if safeWanQrSvg}
+                                                        <div class="sync-qr-wrap">
+                                                            <div
+                                                                class="sync-qr-box"
+                                                                role="img"
+                                                                aria-label="Código QR de emparejamiento fuera de casa"
+                                                            >
+                                                                {@html safeWanQrSvg}
+                                                            </div>
+                                                        </div>
+                                                    {/if}
+                                                    <div class="sync-copy-row">
+                                                        <code
+                                                            class="sync-code truncate"
+                                                            title={appStore.syncServer.wanUrl}
+                                                        >
+                                                            {appStore.syncServer.wanUrl}
+                                                        </code>
+                                                        <button
+                                                            type="button"
+                                                            class="sync-copy-btn"
+                                                            aria-label="Copiar URL pública de emparejamiento"
+                                                            onclick={() => void copySyncValue('wan', appStore.syncServer.wanUrl)}
+                                                        >
+                                                            {#if copiedField === 'wan'}
+                                                                <Check size={15} />
+                                                            {:else}
+                                                                <Copy size={15} />
+                                                            {/if}
+                                                        </button>
+                                                    </div>
+                                                    <span class="row-hint">
+                                                        El móvil usa esta dirección cuando está fuera de la red de casa.
+                                                    </span>
+                                                </div>
+                                            {:else if appStore.syncServer.gateway.error}
+                                                <p class="row-hint" role="status">
+                                                    {appStore.syncServer.gateway.error}
+                                                </p>
+                                            {:else}
+                                                <p class="row-hint" role="status">
+                                                    Abriendo la puerta de enlace en el router…
+                                                </p>
+                                            {/if}
                                         </div>
                                     {/if}
                                 {/if}
@@ -1463,7 +1640,7 @@
                                         <button
                                             type="button"
                                             class="sync-scan-btn"
-                                            disabled={appStore.syncBusy || scanningQr}
+                                            disabled={appStore.syncBusy || appStore.syncProgress.running || scanningQr}
                                             onclick={() => void handleScanQr()}
                                         >
                                             <QrCode size={16} />
@@ -1476,7 +1653,7 @@
                                             <button
                                                 type="button"
                                                 class="sync-discover-btn"
-                                                disabled={appStore.syncBusy || appStore.discoveringSyncServers}
+                                                disabled={appStore.syncBusy || appStore.syncProgress.running || appStore.discoveringSyncServers}
                                                 onclick={() => void appStore.discoverLanSyncServers()}
                                             >
                                                 <Search size={15} />
@@ -1494,7 +1671,7 @@
                                                             <button
                                                                 type="button"
                                                                 class="sync-discovered-item"
-                                                                disabled={appStore.syncBusy}
+                                                                disabled={appStore.syncBusy || appStore.syncProgress.running}
                                                                 onclick={() => void pairWithDiscovered(server)}
                                                             >
                                                                 <Wifi size={15} />
@@ -1541,7 +1718,7 @@
                                                 autocomplete="off"
                                                 autocapitalize="off"
                                                 spellcheck={false}
-                                                disabled={appStore.syncBusy}
+                                                disabled={appStore.syncBusy || appStore.syncProgress.running}
                                                 bind:value={syncPairingUrl}
                                             />
                                         </div>
@@ -1558,7 +1735,7 @@
                                                 autocomplete="off"
                                                 autocapitalize="off"
                                                 spellcheck={false}
-                                                disabled={appStore.syncBusy}
+                                                disabled={appStore.syncBusy || appStore.syncProgress.running}
                                                 bind:value={syncToken}
                                             />
                                         </div>
@@ -1567,13 +1744,13 @@
                                             <button
                                                 type="submit"
                                                 class="update-btn sync-submit-btn"
-                                                disabled={appStore.syncBusy || !syncPairingUrl.trim()}
+                                                disabled={appStore.syncBusy || appStore.syncProgress.running || !syncPairingUrl.trim()}
                                             >
                                                 <Wifi size={15} />
-                                                <span>{appStore.syncBusy ? 'Sincronizando…' : 'Sincronizar ahora'}</span>
+                                                <span>{appStore.syncBusy || appStore.syncProgress.running ? 'Sincronizando…' : 'Sincronizar ahora'}</span>
                                             </button>
 
-                                            {#if appStore.syncBusy}
+                                            {#if appStore.syncBusy || appStore.syncProgress.running}
                                                 <button
                                                     type="button"
                                                     class="sync-cancel-btn"
@@ -3114,6 +3291,24 @@
         color: var(--text-secondary);
     }
 
+    .wallpaper-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .wallpaper-path {
+        margin: 0;
+        color: var(--text-muted);
+        font-size: 12px;
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+    }
+
+    .wallpaper-path code {
+        color: var(--text-secondary);
+    }
+
     .text-btn {
         height: 34px;
         padding: 0 8px;
@@ -3284,9 +3479,10 @@
         }
 
         h1 {
-            font-size: 28px;
-            font-weight: 700;
-            letter-spacing: -0.025em;
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
         }
 
         .back-btn {
@@ -3299,20 +3495,17 @@
             color: var(--text-primary);
         }
 
+        /* Wrap the sections instead of hiding them past the right edge. */
         .settings-nav {
             flex-direction: row;
+            flex-wrap: wrap;
             gap: 8px;
-            padding: 2px 0;
-            overflow-x: auto;
-            scrollbar-width: none;
+            padding: 0;
+            overflow: visible;
             background: transparent;
             border: none;
             border-radius: 0;
             backdrop-filter: none;
-        }
-
-        .settings-nav::-webkit-scrollbar {
-            display: none;
         }
 
         .nav-pill {
@@ -3322,7 +3515,7 @@
             border-radius: 999px;
             border: 1px solid var(--border-strong);
             background: transparent;
-            flex-shrink: 0;
+            flex: 0 0 auto;
         }
 
         .nav-pill.active {
@@ -3338,17 +3531,62 @@
 
         /* Style A: Flat Hairlines — clean sentence-case section headers on mobile */
         .group-title {
-            font-size: 13px;
+            font-size: 13.5px;
             font-weight: 600;
-            color: color-mix(in srgb, var(--accent-text) 24%, var(--text-muted));
+            color: var(--text-secondary);
             padding: 0 0 8px;
             border-bottom: 1px solid var(--border-strong);
+        }
+
+        /* Sync on a phone: one column, full-width actions, a QR you can scan from a laptop. */
+        .sync-card {
+            gap: 14px;
+            padding: 14px 0;
+        }
+
+        .sync-qr-box {
+            padding: 14px;
+            border-radius: 12px;
+        }
+
+        .sync-qr-box :global(svg) {
+            width: 200px;
+        }
+
+        .sync-label {
+            font-size: 12.5px;
+        }
+
+        .sync-code {
+            padding: 9px 10px;
+            font-size: 11.5px;
+        }
+
+        .sync-actions {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
+        }
+
+        .sync-submit-btn,
+        .sync-scan-btn,
+        .sync-discover-btn,
+        .sync-cancel-btn {
+            width: 100%;
+            min-height: 48px;
+            border-radius: 12px;
+        }
+
+        .sync-actions .sync-cancel-btn {
+            min-height: 44px;
         }
 
         .group-surface {
             background: transparent;
             border: none;
             border-radius: 0;
+            /* The swatch row overhangs by design; clipping it drew the selected ring as a C. */
+            overflow: visible;
         }
 
         .row {
@@ -3460,7 +3698,8 @@
 
         .dots {
             justify-content: flex-start;
-            margin-left: -7px;
+            /* 44px target, 26px swatch: pull the visible circle back onto the text edge. */
+            margin-left: -9px;
         }
     }
 </style>

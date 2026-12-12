@@ -1,0 +1,9 @@
+{
+  "name": "ciacco",
+  "version": "0.1.0",
+  "description": "Opera el reproductor Ciacco desde Claude Code: biblioteca, reproducción, letras, playlists, análisis DSP y jobs vía CLI/MCP.",
+  "author": {
+    "name": "dbqp01",
+    "url": "https://github.com/dbqp01"
+  }
+}

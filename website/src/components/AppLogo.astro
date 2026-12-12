@@ -1,0 +1,36 @@
+---
+interface Props {
+    size?: number;
+    word?: boolean;
+    fluid?: boolean;
+    class?: string;
+}
+
+const { size = 30, word = true, fluid = false, class: className = '' } = Astro.props;
+---
+
+<span class={`app-logo ${className}`} style={fluid ? undefined : `--logo-size:${size}px`} role="img" aria-label="Ciacco" data-ui>
+    <span class="app-logo__mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width={size} height={size} fill="none">
+            <circle class="brand-vinyl" cx="12" cy="12" r="8.2" fill="currentColor"></circle>
+            <circle class="brand-label" cx="12" cy="12" r="3.3" fill="currentColor"></circle>
+            <path class="brand-gloss" d="M4.3 9.2A8.2 8.2 0 0 1 9.2 4.3" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"></path>
+            <path
+                d="M17.8 6.2A8.2 8.2 0 1 0 17.8 17.8"
+                pathLength="100"
+                class="brand-arc brand-arc--outer"
+                stroke="currentColor"
+                stroke-width="2.6"
+                stroke-linecap="round"></path>
+            <path
+                d="M15.25 8.75A4.6 4.6 0 1 0 15.25 15.25"
+                pathLength="100"
+                class="brand-arc brand-arc--inner"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"></path>
+        </svg>
+        <span class="brand-dot"></span>
+    </span>
+    {word && <span class="app-logo__word" aria-hidden="true"></span>}
+</span>

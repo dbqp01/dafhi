@@ -131,11 +131,12 @@ impl Integrations {
     pub async fn get_lyrics(
         &self,
         track: &Track,
+        db: Option<&crate::db::Database>,
         allow_online: bool,
         save_lrc: bool,
         force: bool,
     ) -> IntegrationsResult<LyricsResult> {
-        lyrics::get_lyrics(&self.http, track, allow_online, save_lrc, force).await
+        lyrics::get_lyrics(&self.http, track, db, allow_online, save_lrc, force).await
     }
 
     /// `refresh_days`: 0 forces a refetch, `None` uses the monthly default.

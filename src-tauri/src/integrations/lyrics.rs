@@ -8,6 +8,7 @@ use lofty::prelude::*;
 use lofty::probe::Probe;
 use serde::Deserialize;
 
+use crate::db::Database;
 use crate::integrations::{json_body, IntegrationsResult, LRCLIB_BASE_URL};
 use crate::models::{LyricWord, LyricsLine, LyricsResult, LyricsSource, Track};
 
@@ -526,21 +527,93 @@ fn sidecar_timing_collapsed(lines: &[LyricsLine]) -> bool {
     })
 }
 
-/// Persist locally generated word-synced lyrics beside the track. Only a missing,
-/// empty or Ciacco-authored sidecar may be replaced: hand-edited lyrics survive.
-pub(crate) fn save_generated_lrc(track: &Track, lrc: &str, save: bool) -> Option<String> {
-    if !save {
-        return None;
+/// App-private lyrics store, keyed by audio hash: survives a folder rename and
+/// works on Android, where `/Music` is not writable.
+fn read_app_lyrics(db: Option<&Database>, track: &Track) -> Option<LyricsResult> {
+    let db = db?;
+    let hash = db.get_audio_hash(track.id).ok().flatten()?;
+    let stored = db.get_app_lyrics(&hash).ok().flatten()?;
+    let source = if stored.source == "lrclib" {
+        LyricsSource::Lrclib
+    } else {
+        LyricsSource::Lrc
+    };
+    let lines = parse_lrc(&stored.lrc);
+    if lines.is_empty() {
+        let text = stored.lrc.trim();
+        if text.is_empty() {
+            return None;
+        }
+        return Some(LyricsResult {
+            source,
+            text: text.to_string(),
+            is_synced: false,
+            lines: Vec::new(),
+            saved_lrc_path: None,
+            has_word_timing: false,
+            alignment_quality: None,
+            created_lyrics: false,
+            used_plan: None,
+        });
     }
-    let path = lrc_path_for_track(&track.path)?;
-    if !path.parent().map(|parent| parent.is_dir()).unwrap_or(false) {
-        return None;
+    let text = lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(LyricsResult {
+        source,
+        text,
+        is_synced: true,
+        lines,
+        saved_lrc_path: None,
+        has_word_timing: lrc_has_word_timings(&stored.lrc),
+        alignment_quality: None,
+        created_lyrics: false,
+        used_plan: None,
+    })
+}
+
+/// Stores lyrics in the app-private DB and marks the track as having lyrics.
+fn store_app_lyrics(db: Option<&Database>, track: &Track, lrc: &str, source: &str) -> bool {
+    let Some(db) = db else {
+        return false;
+    };
+    let Some(hash) = db.get_audio_hash(track.id).ok().flatten() else {
+        return false;
+    };
+    if db.save_app_lyrics(&hash, &track.path, lrc, source).is_err() {
+        return false;
     }
-    let replace = match read_lrc_file(&path) {
+    let _ = db.set_has_lyrics(track.id, true);
+    true
+}
+
+/// A sidecar may be replaced only when it is missing, empty or Ciacco-authored.
+fn sidecar_replaceable(path: &Path) -> bool {
+    match read_lrc_file(path) {
         Some(existing) => existing.trim().is_empty() || is_ciacco_sidecar(&existing),
         None => !path.exists(),
-    };
-    if !replace {
+    }
+}
+
+/// True when a hand-edited sidecar would make an alignment result be discarded.
+pub(crate) fn sidecar_blocks_generated_lrc(track: &Track) -> bool {
+    lrc_path_for_track(&track.path)
+        .filter(|path| path.parent().map(|parent| parent.is_dir()).unwrap_or(false))
+        .is_some_and(|path| !sidecar_replaceable(&path))
+}
+
+/// Persist locally generated word-synced lyrics beside the track. Only a missing,
+/// empty or Ciacco-authored sidecar may be replaced: hand-edited lyrics survive.
+/// When the sidecar is not writable (Android), the app-private store takes over.
+pub(crate) fn save_generated_lrc(
+    track: &Track,
+    lrc: &str,
+    save: bool,
+    db: Option<&Database>,
+) -> Option<String> {
+    if !save {
         return None;
     }
     let title = track.title.trim();
@@ -550,8 +623,74 @@ pub(crate) fn save_generated_lrc(track: &Track, lrc: &str, save: bool) -> Option
         .or_else(|| track.album_artists.first())
         .map(|value| value.trim())
         .unwrap_or("");
-    let contents = sidecar_contents(title, artist, lrc);
-    write_lrc_atomic(&path, &contents).then(|| path.to_string_lossy().into_owned())
+    if let Some(path) = lrc_path_for_track(&track.path) {
+        if path.parent().map(|parent| parent.is_dir()).unwrap_or(false) {
+            let replace = sidecar_replaceable(&path);
+            if !replace {
+                // A hand-authored sidecar wins; never shadow it from the DB.
+                return None;
+            }
+            let contents = sidecar_contents(title, artist, lrc);
+            if write_lrc_atomic(&path, &contents) {
+                return Some(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    store_app_lyrics(db, track, lrc, "ciacco");
+    None
+}
+
+/// Writes agent-supplied LRC after validating its timestamps. Replacing an
+/// existing sidecar requires `overwrite` and always leaves a `.bak` copy; when
+/// the sidecar is not writable the app-private store takes over.
+pub(crate) fn write_agent_lrc(
+    track: &Track,
+    lrc: &str,
+    overwrite: bool,
+    db: Option<&Database>,
+) -> Result<String, String> {
+    if parse_lrc(lrc).is_empty() {
+        return Err("invalid_lrc".to_string());
+    }
+    if let Some(path) = lrc_path_for_track(&track.path) {
+        if path.parent().map(|parent| parent.is_dir()).unwrap_or(false) {
+            if path.exists() {
+                if !overwrite {
+                    return Err("sidecar_exists".to_string());
+                }
+                let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+                    return Err("sidecar_exists".to_string());
+                };
+                let direct = path.with_file_name(format!("{file_name}.bak"));
+                let backup = if direct.exists() {
+                    path.with_file_name(format!("{file_name}.{}.bak", unix_millis()))
+                } else {
+                    direct
+                };
+                if std::fs::copy(&path, &backup).is_err() {
+                    return Err("backup_failed".to_string());
+                }
+            }
+            if write_lrc_atomic(&path, lrc) {
+                if let Some(db) = db {
+                    let _ = db.set_has_lyrics(track.id, true);
+                }
+                return Ok("sidecar".to_string());
+            }
+        }
+    }
+    if store_app_lyrics(db, track, lrc, "agent") {
+        Ok("app-private".to_string())
+    } else {
+        Err("no_writable_store".to_string())
+    }
+}
+
+fn unix_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis())
+        .unwrap_or(0)
 }
 
 /// Write via a sibling temp file + rename so a failed or interrupted write never
@@ -714,13 +853,15 @@ fn read_local_lyrics(track_path: &str, title: &str, artist: &str) -> Option<Lyri
 }
 
 /// Retrieve lyrics for a track:
-/// 1. Check local `<track_without_ext>.lrc` and embedded tags (unless `force` skips them).
+/// 1. Check the app-private store, local `<track_without_ext>.lrc` and embedded
+///    tags (unless `force` skips them).
 /// 2. If not found and `allow_online` is true, query LRCLIB (`/api/get`, fallback `/api/search`).
 /// 3. Auto-save synced lyrics, tagging the file with the track they belong to.
 /// 4. With `force`, replace the local sidecar or move it aside when nothing is found online.
 pub async fn get_lyrics(
     http: &reqwest::Client,
     track: &Track,
+    db: Option<&Database>,
     allow_online: bool,
     save_lrc: bool,
     force: bool,
@@ -734,6 +875,9 @@ pub async fn get_lyrics(
         .unwrap_or_default();
 
     if !force {
+        if let Some(stored) = read_app_lyrics(db, track) {
+            return Ok(stored);
+        }
         let track_path = track.path.clone();
         let title_for_local = title.clone();
         let artist_for_local = artist.clone();
@@ -749,16 +893,22 @@ pub async fn get_lyrics(
     // synced local sidecar (the engine's aligned lyrics) must survive a plain
     // online result: those words were aligned to this exact recording.
     let local_synced = if force {
-        let track_path = track.path.clone();
-        let title_for_local = title.clone();
-        let artist_for_local = artist.clone();
-        tokio::task::spawn_blocking(move || {
-            read_local_lyrics(&track_path, &title_for_local, &artist_for_local)
-        })
-        .await
-        .ok()
-        .flatten()
-        .filter(|local| local.is_synced && !local.lines.is_empty())
+        let stored =
+            read_app_lyrics(db, track).filter(|local| local.is_synced && !local.lines.is_empty());
+        if stored.is_some() {
+            stored
+        } else {
+            let track_path = track.path.clone();
+            let title_for_local = title.clone();
+            let artist_for_local = artist.clone();
+            tokio::task::spawn_blocking(move || {
+                read_local_lyrics(&track_path, &title_for_local, &artist_for_local)
+            })
+            .await
+            .ok()
+            .flatten()
+            .filter(|local| local.is_synced && !local.lines.is_empty())
+        }
     } else {
         None
     };
@@ -804,7 +954,9 @@ pub async fn get_lyrics(
         if !lines.is_empty() {
             let mut saved_path: Option<String> = None;
             if save_lrc || force {
+                let mut kept_existing_sidecar = false;
                 if let Some(path) = lrc_path {
+                    let sidecar_existed = path.exists();
                     // Tag the sidecar with the LRCLIB hit that produced it, not the local
                     // track, so a wrong hit is rejected the next time it is read.
                     let source_title = hit
@@ -834,6 +986,13 @@ pub async fn get_lyrics(
                     })
                     .await
                     .unwrap_or(None);
+                    kept_existing_sidecar = saved_path.is_none() && sidecar_existed;
+                }
+                // Only fall back to the app-private store when no sidecar could be
+                // written; one that was kept on purpose (hand-edited) must not be
+                // shadowed by the DB, which is read first.
+                if saved_path.is_none() && !kept_existing_sidecar {
+                    store_app_lyrics(db, track, synced, "lrclib");
                 }
             }
 
@@ -1291,7 +1450,7 @@ mod tests {
         };
 
         let client = reqwest::Client::new();
-        let res = get_lyrics(&client, &track, false, false, false)
+        let res = get_lyrics(&client, &track, None, false, false, false)
             .await
             .unwrap();
 
@@ -1303,6 +1462,71 @@ mod tests {
         assert_eq!(res.lines.len(), 2);
         assert_eq!(res.lines[0].time_ms, 1500);
         assert_eq!(res.lines[1].text, "Line two");
+    }
+
+    #[tokio::test]
+    async fn serves_app_private_lyrics_and_stores_generated_ones_when_the_sidecar_is_unwritable() {
+        let dir = std::env::temp_dir().join(format!("ciacco_app_lyrics_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create test dir");
+        let audio_path = dir.join("song.flac");
+        std::fs::write(&audio_path, b"not really audio").expect("write fake audio");
+        let hash =
+            crate::sync::manifest::compute_partial_sha256(&audio_path).expect("compute hash");
+
+        let db_dir = dir.join("data");
+        std::fs::create_dir_all(&db_dir).expect("create db dir");
+        {
+            let conn = rusqlite::Connection::open(db_dir.join("Ciacco.db")).expect("open raw db");
+            crate::db::schema::initialize_database(&conn).expect("init schema");
+            conn.execute(
+                "INSERT INTO Track
+                    (TrackID, Path, SafePath, FileName, TrackTitle, AudioHash, IndexingSuccess)
+                 VALUES (1, ?1, ?2, 'song.flac', 'Song', ?3, 1)",
+                rusqlite::params![
+                    audio_path.to_string_lossy(),
+                    crate::db::schema::safe_path(&audio_path.to_string_lossy()),
+                    hash
+                ],
+            )
+            .expect("insert track");
+        }
+        let db = Database::open_at(db_dir).expect("open db");
+        db.save_app_lyrics(
+            &hash,
+            &audio_path.to_string_lossy(),
+            "[00:01.50]Hola\n[00:04.00]Mundo\n",
+            "lrclib",
+        )
+        .expect("save app lyrics");
+        let track = db.get_track_by_id(1).expect("track").expect("row");
+
+        let client = reqwest::Client::new();
+        let res = get_lyrics(&client, &track, Some(&db), false, false, false)
+            .await
+            .unwrap();
+        assert_eq!(res.source, LyricsSource::Lrclib);
+        assert!(res.is_synced);
+        assert_eq!(res.lines.len(), 2);
+        assert_eq!(res.lines[0].time_ms, 1_500);
+
+        // A track whose sidecar cannot be written (Android /Music) stores the
+        // generated lyrics app-private instead of losing them.
+        let mut unwritable = track.clone();
+        unwritable.path = dir
+            .join("missing")
+            .join("song.flac")
+            .to_string_lossy()
+            .into_owned();
+        let generated = "[00:10.00]<00:10.00>Hola";
+        assert!(save_generated_lrc(&unwritable, generated, true, Some(&db)).is_none());
+        assert_eq!(
+            db.get_app_lyrics(&hash).expect("lyrics").unwrap().lrc,
+            generated
+        );
+        assert!(db.get_track_by_id(1).unwrap().unwrap().has_lyrics);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1325,7 +1549,7 @@ mod tests {
         };
 
         let client = reqwest::Client::new();
-        let res = get_lyrics(&client, &track, false, false, true)
+        let res = get_lyrics(&client, &track, None, false, false, true)
             .await
             .unwrap();
 
@@ -1359,7 +1583,7 @@ mod tests {
         };
 
         let client = reqwest::Client::new();
-        let res = get_lyrics(&client, &track, false, false, false)
+        let res = get_lyrics(&client, &track, None, false, false, false)
             .await
             .unwrap();
 
@@ -1409,15 +1633,59 @@ mod tests {
         };
         let lrc = "[00:01.00]<00:01.00>Hola<00:01.40> <00:02.00>mundo";
 
-        assert!(save_generated_lrc(&track, lrc, true).is_some());
+        assert!(save_generated_lrc(&track, lrc, true, None).is_some());
         let saved = std::fs::read_to_string(dir.join("song.lrc")).unwrap();
         assert!(saved.contains(&format!("[re:{LRC_EDITOR}]")));
         assert!(saved.contains("<00:01.00>Hola"));
 
         std::fs::write(dir.join("song.lrc"), "user lyrics\n").unwrap();
-        assert!(save_generated_lrc(&track, lrc, true).is_none());
+        assert!(save_generated_lrc(&track, lrc, true, None).is_none());
         assert_eq!(
             std::fs::read_to_string(dir.join("song.lrc")).unwrap(),
+            "user lyrics\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agent_lrc_is_validated_and_backs_up_user_sidecars() {
+        let dir = std::env::temp_dir().join(format!("dafhi_lrc_agent_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let track = Track {
+            path: dir.join("song.flac").to_string_lossy().into_owned(),
+            title: "Song".to_string(),
+            artists: vec!["Artist".to_string()],
+            ..Track::default()
+        };
+
+        assert_eq!(
+            write_agent_lrc(&track, "sin timestamps", false, None).unwrap_err(),
+            "invalid_lrc"
+        );
+
+        std::fs::write(dir.join("song.lrc"), "user lyrics\n").unwrap();
+        assert!(sidecar_blocks_generated_lrc(&track));
+        assert_eq!(
+            write_agent_lrc(&track, "[00:01.00]Hola", false, None).unwrap_err(),
+            "sidecar_exists"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("song.lrc")).unwrap(),
+            "user lyrics\n"
+        );
+
+        assert_eq!(
+            write_agent_lrc(&track, "[00:01.00]Hola", true, None).unwrap(),
+            "sidecar"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("song.lrc")).unwrap(),
+            "[00:01.00]Hola"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("song.lrc.bak")).unwrap(),
             "user lyrics\n"
         );
 

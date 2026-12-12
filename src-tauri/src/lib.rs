@@ -1,8 +1,15 @@
+#[cfg(not(target_os = "android"))]
+pub mod agent_api;
 pub mod audio;
+pub mod aux_windows;
 pub mod db;
+mod http_util;
 pub mod integrations;
+pub mod jobs;
 pub mod models;
 pub mod sync;
+pub mod wallpaper_bridge;
+pub mod wallpaper_project;
 
 use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "android"))]
@@ -80,6 +87,18 @@ pub fn emit_playback_state_changed() {
     }
 }
 
+/// Tells the main window that the floating player was closed by the user, so the
+/// persisted "open on startup" flag follows it. The main WebView may be suspended.
+pub(crate) fn emit_floating_player_closed() {
+    #[cfg(target_os = "windows")]
+    if let Some(app) = APP_HANDLE.get() {
+        resume_webview_for_action(app);
+    }
+    if let Some(handle) = APP_HANDLE.get() {
+        let _ = handle.emit("floating-player-closed", ());
+    }
+}
+
 /// Logs to stderr in dev; in release (no console) also to `<app data>/logs/ciacco.log`,
 /// keeping the previous run as `ciacco.old.log`.
 fn init_logging() {
@@ -103,16 +122,25 @@ pub fn app_data_dir_cached() -> Option<&'static PathBuf> {
     APP_DATA_DIR.get()
 }
 
+/// Cancel path for the Android sync notification's "Detener" action.
+#[cfg(target_os = "android")]
+pub(crate) fn cancel_sync_client_from_native() {
+    if let Some(state) = APP_HANDLE.get().and_then(|app| app.try_state::<AppState>()) {
+        state.sync.cancel_client();
+    }
+}
+
 use crate::audio::AudioEngine;
 use crate::db::{Database, Indexer};
 use crate::integrations::Integrations;
+use crate::jobs::Job;
 #[cfg(target_os = "windows")]
 use crate::models::LyricsSource;
 use crate::models::{
     AccentPalette, AppSettings, ArtistInfo, AutoEqModel, AutoEqProfile, CustomPlaylist,
     DirectoryEntry, DirectoryListing, EqSettings, Folder, LibrarySnapshot, LocalAlignStatus,
     LocalSyncPlan, LyricsLine, LyricsResult, PlaybackProgress, PlaybackState, Playlist,
-    SyncNowPlaying, SyncProfile, SyncResult, SyncServerInfo, Track,
+    SimilarTrack, SyncNowPlaying, SyncProfile, SyncResult, SyncServerInfo, Track, TrackAnalysis,
 };
 use crate::sync::SyncManager;
 
@@ -120,9 +148,10 @@ pub struct AppState {
     pub db: Database,
     pub indexer: Indexer,
     pub audio: Arc<AudioEngine>,
-    pub integrations: Integrations,
+    pub integrations: Arc<Integrations>,
     pub settings: Mutex<AppSettings>,
     pub sync: SyncManager,
+    pub jobs: Arc<crate::jobs::JobManager>,
     /// `safe_path` of files the OS launched us with (file association / second
     /// launch). They may be played without being inside a configured library folder;
     /// only these exact paths are allowed, so the WebView still cannot pick others.
@@ -153,6 +182,250 @@ async fn index_library(state: State<'_, AppState>) -> Result<usize, String> {
         .index_all(&state.db)
         .await
         .map_err(|e| e.to_string())
+}
+
+// --- Analysis (SoundEvaluate) IPC commands ---
+
+fn file_mtime_ms(path: &str) -> i64 {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub(crate) fn analyze_track_row(
+    db: &Database,
+    track: &Track,
+    force: bool,
+) -> Result<TrackAnalysis, String> {
+    let path = track.path.clone();
+    let audio_hash = match db.get_audio_hash(track.id).map_err(|e| e.to_string())? {
+        Some(hash) => hash,
+        None => {
+            let hash = crate::db::audio_hash_for_path(std::path::Path::new(&path))
+                .ok_or_else(|| format!("No se pudo leer '{}'", path))?;
+            db.set_audio_hash(track.id, &hash)
+                .map_err(|e| e.to_string())?;
+            hash
+        }
+    };
+    let metadata =
+        std::fs::metadata(&path).map_err(|e| format!("No se pudo leer '{}': {e}", path))?;
+    let file_size = metadata.len() as i64;
+    let file_mtime = file_mtime_ms(&path);
+
+    if !force {
+        if let Some(existing) = db
+            .get_track_analysis(&audio_hash)
+            .map_err(|e| e.to_string())?
+        {
+            if existing.analyzer_version == crate::audio::analysis::ANALYZER_VERSION
+                && existing.file_size == file_size
+                && existing.file_mtime == file_mtime
+            {
+                return Ok(existing);
+            }
+        }
+    }
+
+    let draft = crate::audio::analysis::analyze_file(&path).map_err(|e| e.to_string())?;
+    let analysis = TrackAnalysis {
+        audio_hash,
+        track_path: path,
+        file_size,
+        file_mtime,
+        bpm: draft.bpm,
+        key_root: draft.key_root,
+        mode: draft.mode.to_string(),
+        key: crate::models::key_label(draft.key_root, draft.mode),
+        energy: draft.energy,
+        valence: draft.valence,
+        arousal: draft.arousal,
+        mood_label: draft.mood_label.to_string(),
+        mood_source: "dsp".to_string(),
+        mood_confidence: draft.mood_confidence,
+        sampled: draft.sampled,
+        analyzer_version: crate::audio::analysis::ANALYZER_VERSION,
+        analyzed_at: now_ms(),
+        features: draft.features,
+    };
+    db.save_track_analysis(&analysis)
+        .map_err(|e| e.to_string())?;
+    Ok(analysis)
+}
+
+#[tauri::command]
+async fn analyze_track(
+    state: State<'_, AppState>,
+    track_id: i64,
+    force: Option<bool>,
+) -> Result<TrackAnalysis, String> {
+    let db = state.db.clone();
+    let track = db
+        .get_track_by_id(track_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("No existe la pista {track_id}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        analyze_track_row(&db, &track, force.unwrap_or(false))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub(crate) fn analysis_job_active(jobs: &crate::jobs::JobManager) -> bool {
+    jobs.list()
+        .iter()
+        .any(|job| job.kind == "analyze" && !job.state.is_terminal())
+}
+
+/// Tracks whose cached analysis is missing or stale, honoring `limit` and
+/// skipping unreadable files. Shared by the IPC command and the agent API.
+pub(crate) fn pending_analysis_tracks(
+    db: &Database,
+    limit: Option<u32>,
+    force: bool,
+) -> Vec<Track> {
+    let mut pending: Vec<Track> = Vec::new();
+    let Ok(tracks) = db.get_tracks(None) else {
+        return pending;
+    };
+    for track in tracks {
+        if limit.is_some_and(|max| pending.len() >= max as usize) {
+            break;
+        }
+        let Ok(metadata) = std::fs::metadata(&track.path) else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        if !force {
+            let up_to_date = db
+                .get_audio_hash(track.id)
+                .ok()
+                .flatten()
+                .and_then(|hash| db.get_track_analysis(&hash).ok().flatten())
+                .is_some_and(|existing| {
+                    existing.analyzer_version == crate::audio::analysis::ANALYZER_VERSION
+                        && existing.file_size == metadata.len() as i64
+                        && existing.file_mtime == file_mtime_ms(&track.path)
+                });
+            if up_to_date {
+                continue;
+            }
+        }
+        pending.push(track);
+    }
+    pending
+}
+
+/// Creates the analyze job and runs it off the async runtime. Returns its id.
+pub(crate) fn start_analysis_job(
+    db: Database,
+    jobs: Arc<crate::jobs::JobManager>,
+    tracks: Vec<Track>,
+    force: bool,
+) -> String {
+    let (job_id, token) = jobs.create("analyze", None, None);
+    if tracks.is_empty() {
+        jobs.start(&job_id);
+        jobs.complete(&job_id);
+        return job_id;
+    }
+    let worker_job_id = job_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        jobs.start(&worker_job_id);
+        let total = tracks.len();
+        let mut failures = 0usize;
+        let mut last_error = String::new();
+        for (index, track) in tracks.iter().enumerate() {
+            if token.is_cancelled() {
+                return;
+            }
+            jobs.progress(
+                &worker_job_id,
+                index as f32 / total as f32,
+                &format!("{}/{} · {}", index + 1, total, track.title),
+            );
+            if let Err(err) = analyze_track_row(&db, track, force) {
+                failures += 1;
+                log::warn!("[analysis] {}: {err}", track.path);
+                last_error = err;
+            }
+        }
+        if failures == total {
+            jobs.fail(&worker_job_id, &last_error);
+        } else {
+            jobs.complete(&worker_job_id);
+        }
+    });
+    job_id
+}
+
+/// Queues the library (or the first `limit` tracks) for analysis and returns the
+/// job id; the frontend polls `get_job` for progress.
+#[tauri::command]
+async fn analyze_library(
+    state: State<'_, AppState>,
+    limit: Option<u32>,
+    force: Option<bool>,
+) -> Result<String, String> {
+    if analysis_job_active(&state.jobs) {
+        return Err("Ya hay un análisis en curso".to_string());
+    }
+    let force = force.unwrap_or(false);
+    let pending = pending_analysis_tracks(&state.db, limit, force);
+    Ok(start_analysis_job(
+        state.db.clone(),
+        Arc::clone(&state.jobs),
+        pending,
+        force,
+    ))
+}
+
+#[tauri::command]
+fn get_track_analysis(
+    state: State<'_, AppState>,
+    track_id: i64,
+) -> Result<Option<TrackAnalysis>, String> {
+    let hash = match state
+        .db
+        .get_audio_hash(track_id)
+        .map_err(|e| e.to_string())?
+    {
+        Some(hash) => hash,
+        None => return Ok(None),
+    };
+    state
+        .db
+        .get_track_analysis(&hash)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn find_similar_tracks(
+    state: State<'_, AppState>,
+    track_id: i64,
+    limit: Option<u32>,
+) -> Result<Vec<SimilarTrack>, String> {
+    state
+        .db
+        .find_similar_tracks(track_id, limit.unwrap_or(20) as usize)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_job(state: State<'_, AppState>, job_id: String) -> Result<Option<Job>, String> {
+    Ok(state.jobs.get(&job_id))
 }
 
 #[tauri::command]
@@ -493,7 +766,7 @@ async fn get_lyrics(
     }
     state
         .integrations
-        .get_lyrics(&track, allow_online, save_lrc, force)
+        .get_lyrics(&track, Some(&state.db), allow_online, save_lrc, force)
         .await
         .map_err(|e| e.to_string())
 }
@@ -648,11 +921,42 @@ async fn align_lyrics_local(
     repair: bool,
 ) -> Result<LyricsResult, String> {
     ensure_library_path(&state, &track.path)?;
+    align_track_local(
+        &state.db,
+        track,
+        lyrics_text,
+        lyrics_lines,
+        save_lrc,
+        plan,
+        repair,
+    )
+    .await
+}
 
-    #[cfg(target_os = "windows")]
+/// Saves the enhanced LRC the timing studio edited, backing up any sidecar first.
+#[tauri::command]
+fn save_lyrics_timing(
+    state: State<'_, AppState>,
+    track: Track,
+    lrc: String,
+) -> Result<String, String> {
+    ensure_library_path(&state, &track.path)?;
+    crate::integrations::lyrics::write_agent_lrc(&track, &lrc, true, Some(&state.db))
+}
+
+/// Shared by the IPC command and the agent API. Alignment is Windows-only today.
+#[cfg(target_os = "windows")]
+pub(crate) async fn align_track_local(
+    db: &Database,
+    track: Track,
+    lyrics_text: String,
+    lyrics_lines: Vec<LyricsLine>,
+    save_lrc: bool,
+    plan: LocalSyncPlan,
+    repair: bool,
+) -> Result<LyricsResult, String> {
     {
-        let selected_model = state
-            .db
+        let selected_model = db
             .load_settings()
             .map(|settings| settings.whisper_model_id)
             .unwrap_or_default();
@@ -741,8 +1045,12 @@ async fn align_lyrics_local(
             )
         };
 
-        let saved_lrc_path =
-            crate::integrations::lyrics::save_generated_lrc(&track, &output.lrc, save_lrc);
+        let saved_lrc_path = crate::integrations::lyrics::save_generated_lrc(
+            &track,
+            &output.lrc,
+            save_lrc,
+            Some(db),
+        );
         let lines = crate::integrations::lyrics::parse_lrc(&output.lrc);
         let text = lines
             .iter()
@@ -761,12 +1069,19 @@ async fn align_lyrics_local(
             used_plan: Some(used_plan),
         })
     }
+}
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (track, lyrics_text, lyrics_lines, save_lrc, plan, repair);
-        Err("La alineación local solo está disponible en Windows por ahora".to_string())
-    }
+#[cfg(not(target_os = "windows"))]
+pub(crate) async fn align_track_local(
+    _db: &Database,
+    _track: Track,
+    _lyrics_text: String,
+    _lyrics_lines: Vec<LyricsLine>,
+    _save_lrc: bool,
+    _plan: LocalSyncPlan,
+    _repair: bool,
+) -> Result<LyricsResult, String> {
+    Err("La alineación local solo está disponible en Windows por ahora".to_string())
 }
 
 #[tauri::command]
@@ -876,7 +1191,7 @@ async fn clear_discord_presence(state: State<'_, AppState>) -> Result<(), String
 // --- LAN Sync IPC commands ---
 
 /// Snapshot of local playback served by the LAN `/now-playing` endpoint.
-fn now_playing_snapshot(audio: &AudioEngine, device: &str) -> SyncNowPlaying {
+pub(crate) fn now_playing_snapshot(audio: &AudioEngine, device: &str) -> SyncNowPlaying {
     let state = match audio.get_state() {
         Ok(state) => state,
         Err(_) => {
@@ -914,6 +1229,45 @@ fn lan_now_playing_fn(audio: &Arc<AudioEngine>) -> crate::sync::server::NowPlayi
     Arc::new(move || now_playing_snapshot(&audio, &device))
 }
 
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncControlEvent {
+    action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+}
+
+/// Remote transport from a paired phone: the frontend owns playback state, so it
+/// runs the action (and the WebView is woken first when suspended).
+pub(crate) fn emit_sync_control(command: crate::sync::server::SyncControlCommand) {
+    #[cfg(target_os = "windows")]
+    if let Some(app) = APP_HANDLE.get() {
+        resume_webview_for_action(app);
+    }
+    if let Some(handle) = APP_HANDLE.get() {
+        let _ = handle.emit(
+            "sync-control",
+            SyncControlEvent {
+                action: command.action,
+                position_ms: command.position_ms,
+                volume: command.volume,
+                path: command.source_path,
+            },
+        );
+    }
+}
+
+fn lan_control_fn() -> crate::sync::server::ControlFn {
+    Arc::new(|command| {
+        emit_sync_control(command);
+        Ok(())
+    })
+}
+
 #[tauri::command]
 async fn start_lan_sync_server(
     state: State<'_, AppState>,
@@ -943,6 +1297,7 @@ async fn start_lan_sync_server(
             &state.db,
             profile,
             lan_now_playing_fn(&state.audio),
+            lan_control_fn(),
             token,
             port,
         )
@@ -1038,6 +1393,32 @@ fn cancel_lan_sync_client(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Sends a transport command to the paired PC (phone remote control).
+#[tauri::command]
+async fn send_lan_sync_control(
+    state: State<'_, AppState>,
+    action: String,
+    position_ms: Option<u64>,
+    volume: Option<f32>,
+    serve_rel_path: Option<String>,
+) -> Result<(), String> {
+    crate::sync::client::send_remote_control(
+        &state.db,
+        &action,
+        position_ms,
+        volume,
+        serve_rel_path.as_deref(),
+    )
+    .await
+}
+
+/// Plays a track of the local mirror on the paired PC. The mirror-relative path
+/// is what the PC's manifest uses to resolve its own source file.
+#[tauri::command]
+async fn play_on_paired_pc(state: State<'_, AppState>, track_path: String) -> Result<(), String> {
+    crate::sync::client::play_track_on_remote(&state.db, &track_path).await
+}
+
 #[tauri::command]
 async fn discover_lan_sync_servers() -> Result<Vec<crate::models::DiscoveredSyncServer>, String> {
     // Android drops inbound multicast without the Wi-Fi multicast lock.
@@ -1063,6 +1444,7 @@ fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
 
 #[tauri::command(async)]
 fn update_settings(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     mut settings: AppSettings,
     persist: Option<bool>,
@@ -1108,6 +1490,9 @@ fn update_settings(
     }
 
     *guard = settings.clone();
+    drop(guard);
+    // Auxiliary windows mirror the theme/accent without sharing this WebView.
+    let _ = app.emit("settings-changed", ());
     Ok(settings)
 }
 
@@ -1756,9 +2141,38 @@ fn set_webview_memory_low(app: &tauri::AppHandle, label: &str, low: bool) {
     });
 }
 
+/// The Windows media flyout resolves the session's app name from the process
+/// AUMID. Unset (dev runs from `target/debug/dafhi.exe`), it falls back to the
+/// bare exe name, which is unregistered and shows as "Aplicación desconocida".
+/// The NSIS shortcut registers `com.dbqp01.dafhi` as "Ciacco", so adopting that
+/// ID lets SMTC and taskbar grouping resolve the same app.
+#[cfg(target_os = "windows")]
+fn register_windows_app_identity() {
+    let aumid = "com.dbqp01.dafhi";
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok((key, _)) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .create_subkey(format!("Software\\Classes\\AppUserModelId\\{aumid}"))
+        {
+            let _ = key.set_value("DisplayName", &"Ciacco");
+            let _ = key.set_value("IconUri", &format!("{},0", exe.display()));
+        }
+    }
+    let wide: Vec<u16> = aumid.encode_utf16().chain(std::iter::once(0)).collect();
+    if let Err(err) = unsafe {
+        windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows::core::PCWSTR(
+            wide.as_ptr(),
+        ))
+    } {
+        log::warn!("[MediaControls] SetCurrentProcessExplicitAppUserModelID failed: {err}");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init_logging();
+
+    #[cfg(target_os = "windows")]
+    register_windows_app_identity();
 
     let builder = tauri::Builder::default();
 
@@ -1766,8 +2180,12 @@ pub fn run() {
     // to the running instance and exits.
     #[cfg(not(target_os = "android"))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        // `ciacco` relaunches with --tray; keep the window hidden in that case.
+        let hidden = argv.iter().any(|arg| arg == "--tray");
         queue_open_files(app, audio_file_args(argv));
-        show_main_window(app);
+        if !hidden {
+            show_main_window(app);
+        }
     }));
 
     let builder = builder
@@ -1822,6 +2240,13 @@ pub fn run() {
         })
         .setup(|app| {
             let _ = APP_HANDLE.set(app.handle().clone());
+            // `ciacco` launches the app hidden when no instance is running.
+            #[cfg(not(target_os = "android"))]
+            if std::env::args().any(|arg| arg == "--tray") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
             app.manage(PendingOpenFiles(Mutex::new(Vec::new())));
             let app_data_dir = resolve_app_data_dir(app);
             let _ = APP_DATA_DIR.set(app_data_dir.clone());
@@ -1876,17 +2301,87 @@ pub fn run() {
             let hwnd = None;
             let _ = audio.init_media_controls(hwnd);
 
+            let backfill_db = db.clone();
             let app_state = AppState {
                 db,
                 indexer: Indexer::new(),
                 audio,
-                integrations: Integrations::with_app_data_dir(&app_data_dir),
+                integrations: Arc::new(Integrations::with_app_data_dir(&app_data_dir)),
                 settings: Mutex::new(loaded_settings),
                 sync: SyncManager::new(),
+                jobs: Arc::new(crate::jobs::JobManager::new()),
                 opened_paths: Mutex::new(Vec::new()),
             };
 
             app.manage(app_state);
+
+            // Wallpaper Engine scene: writes ciacco-live.js / ciacco-lyrics.js
+            // into the installed project folder (desktop only).
+            #[cfg(not(target_os = "android"))]
+            crate::wallpaper_bridge::start(app.handle().clone());
+
+            // Loopback API for the `ciacco` CLI/MCP; the port and token live in
+            // agent.json so each launch gets a fresh credential.
+            #[cfg(not(target_os = "android"))]
+            {
+                let handle = app.handle().clone();
+                let app_data = app_data_dir.clone();
+                tauri::async_runtime::spawn(async move {
+                    let ctx = {
+                        let state = handle.state::<AppState>();
+                        crate::agent_api::AgentApiContext {
+                            token: String::new(),
+                            db: state.db.clone(),
+                            jobs: Arc::clone(&state.jobs),
+                            audio: Arc::clone(&state.audio),
+                            integrations: Arc::clone(&state.integrations),
+                            app_data_dir: app_data.clone(),
+                        }
+                    };
+                    if let Err(err) = crate::agent_api::start(ctx).await {
+                        log::warn!("[AgentAPI] {err}");
+                    }
+                });
+            }
+
+            // Rows indexed before v16 have no AudioHash; fill them in the background
+            // so app-private lyrics and future analysis can find their track.
+            std::thread::spawn(move || match backfill_db.backfill_audio_hashes() {
+                Ok(0) => {}
+                Ok(count) => log::info!("[AudioHash] backfilled {count} tracks"),
+                Err(err) => log::warn!("[AudioHash] backfill failed: {err}"),
+            });
+
+            // Android: a client sync interrupted by the OS resumes silently.
+            #[cfg(target_os = "android")]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = handle.state::<AppState>();
+                    let pairing = match crate::sync::pairing_store::load_pairing(&state.db) {
+                        Ok(Some(pairing)) if pairing.pending_sync => pairing,
+                        _ => return,
+                    };
+                    // A live client job (WebView recreated) keeps running on its own.
+                    let Ok(guard) = state.sync.acquire_client_run() else {
+                        return;
+                    };
+                    let cancel_flag = guard.cancel_flag();
+                    if let Err(err) = crate::sync::client::run_lan_sync_client(
+                        state.db.clone(),
+                        &state.indexer,
+                        Some(handle.clone()),
+                        pairing.url.clone(),
+                        Some(pairing.token.clone()),
+                        None,
+                        cancel_flag,
+                    )
+                    .await
+                    {
+                        log::warn!("[SyncClient] Auto-resume failed: {err}");
+                    }
+                });
+            }
 
             // Desktop: bring the LAN server back up if the user left it enabled.
             #[cfg(not(target_os = "android"))]
@@ -1925,6 +2420,7 @@ pub fn run() {
                             &state.db,
                             profile,
                             lan_now_playing_fn(&state.audio),
+                            lan_control_fn(),
                             token,
                             port,
                         )
@@ -1968,6 +2464,11 @@ pub fn run() {
             add_folder,
             remove_folder,
             index_library,
+            analyze_track,
+            analyze_library,
+            get_track_analysis,
+            find_similar_tracks,
+            get_job,
             get_tracks,
             get_library_snapshot,
             get_playlists,
@@ -2004,6 +2505,7 @@ pub fn run() {
             cancel_local_align_download,
             remove_local_align_model,
             align_lyrics_local,
+            save_lyrics_timing,
             get_artist_info,
             search_autoeq_models,
             get_autoeq_profile,
@@ -2017,6 +2519,8 @@ pub fn run() {
             get_lan_sync_now_playing,
             start_lan_sync_client,
             cancel_lan_sync_client,
+            send_lan_sync_control,
+            play_on_paired_pc,
             discover_lan_sync_servers,
             save_sync_pairing,
             load_sync_pairing,
@@ -2030,10 +2534,22 @@ pub fn run() {
             window_toggle_maximize,
             window_close,
             update_tray,
+            aux_windows::open_floating_player,
+            aux_windows::close_floating_player,
+            aux_windows::focus_main_window,
+            aux_windows::aux_player_control,
+            wallpaper_project::install_wallpaper_project,
+            wallpaper_project::installed_wallpaper_target,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Ciacco")
         .run(|app, event| {
+            #[cfg(not(target_os = "android"))]
+            if let tauri::RunEvent::Exit = event {
+                if let Some(dir) = APP_DATA_DIR.get() {
+                    crate::agent_api::remove_agent_info(dir);
+                }
+            }
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             if let tauri::RunEvent::Opened { urls } = event {
                 let paths: Vec<String> = urls

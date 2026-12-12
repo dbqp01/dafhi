@@ -1,0 +1,54 @@
+---
+import '@fontsource/instrument-serif/400.css';
+import '@fontsource-variable/manrope/index.css';
+import '@fontsource-variable/jetbrains-mono/index.css';
+import '../styles/site.css';
+
+interface Props {
+    title?: string;
+    description?: string;
+}
+
+const {
+    title = 'Ciacco — Tu música no vive en la nube',
+    description = 'Reproductor de música local para Windows y Android. Sin cuentas, sin anuncios y sin nube. Tu biblioteca, tu equipo, tus reglas.',
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="es" data-type="software" data-radius="soft" data-buttons="pill">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="generator" content={Astro.generator} />
+        <title>{title}</title>
+        <meta name="description" content={description} />
+        <meta name="page-type" content="software" />
+        <meta name="site-kind" content="software" />
+        <meta name="theme-color" content="#080808" />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content={title} />
+        <meta property="og:description" content={description} />
+        <meta property="og:image" content="/assets/shots/home-dark.webp" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+        <script is:inline>
+            document.documentElement.classList.add('m-enter');
+            setTimeout(() => document.documentElement.classList.add('m-enter-done'), 700);
+        </script>
+        <script is:inline>
+            document.documentElement.classList.add('mo-js');
+            setTimeout(() => document.documentElement.classList.add('mo-safe'), 2500);
+        </script>
+        <link rel="modulepreload" href="/assets/moments/moments.js" />
+        <link rel="modulepreload" href="/assets/moments/lib.js" />
+        <link rel="modulepreload" href="/assets/moments/word-highlight/moment.js" />
+    </head>
+    <body id="top">
+        <slot />
+        <script is:inline type="module" src="/assets/moments/moments.js"></script>
+        <script>
+            import '../scripts/main.js';
+        </script>
+    </body>
+</html>

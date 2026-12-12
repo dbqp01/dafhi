@@ -16,6 +16,35 @@
         "--bypass-lock"
       ],
       "port": 1421
+    },
+    {
+      "name": "website",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "website",
+        "run",
+        "dev",
+        "--",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "4321",
+        "--strictPort"
+      ],
+      "port": 4321
+    },
+    {
+      "name": "wallpaper",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8787",
+        "--directory",
+        "src-tauri/wallpaper-engine"
+      ],
+      "port": 8787
     }
   ]
 }

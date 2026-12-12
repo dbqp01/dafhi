@@ -1,5 +1,6 @@
 <script lang="ts">
     import {
+        Cast,
         Copy,
         Disc3,
         FolderOpen,
@@ -12,7 +13,7 @@
         UserRound,
     } from 'lucide-svelte';
     import { tick } from 'svelte';
-    import { formatTrackArtist, revealInFolderCmd } from '../api';
+    import { formatTrackArtist, playOnPairedPcCmd, revealInFolderCmd } from '../api';
     import { isAndroidUA } from '../mobile';
     import { appStore } from '../stores/app.svelte';
 
@@ -162,6 +163,21 @@
         }
     }
 
+    // Phone remote: mirrors the same track on the paired PC (path travels
+    // mirror-relative and the PC resolves it against its own manifest).
+    async function handlePlayOnPc() {
+        if (!track) return;
+        const path = track.path;
+        close();
+        try {
+            await playOnPairedPcCmd(path);
+            appStore.showToast('Reproduciendo en el PC');
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err ?? '').trim();
+            appStore.showToast(msg || 'No se pudo reproducir en el PC');
+        }
+    }
+
     async function handleCopyInfo() {
         if (!track) return;
         const info = `${track.title || track.fileName} — ${formatTrackArtist(track)}${
@@ -290,6 +306,15 @@
 
             <div class="ctx-sep"></div>
 
+            {#if isAndroidUA && appStore.savedSyncPairing}
+                <button
+                    class="ciacco-menu-item ctx-item"
+                    role="menuitem"
+                    onclick={() => void handlePlayOnPc()}
+                >
+                    <span class="item-left"><Cast size={13} /><span>Reproducir en el PC</span></span>
+                </button>
+            {/if}
             {#if !isAndroidUA}
                 <button
                     class="ciacco-menu-item ctx-item"

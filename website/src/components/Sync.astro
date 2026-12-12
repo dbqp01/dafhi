@@ -1,0 +1,69 @@
+---
+const rows = [
+    ['Biblioteca', 'Local'],
+    ['Cola y favoritos', 'Sincronizados'],
+    ['Punto de escucha', 'Reanudar aquí'],
+];
+---
+
+<section class="sync section" id="sincronia" aria-labelledby="sincronia-h">
+    <div class="wrap">
+        <div class="grid split">
+            <div class="copy">
+                <h2 id="sincronia-h">Tu música, en sincronía.</h2>
+                <p class="t-lead">
+                    El escritorio y el móvil se encuentran en tu red local. La cola, los favoritos y el punto exacto de la pista cruzan sin pasar por un servidor.
+                </p>
+                <div class="sync__actions">
+                    <button class="btn btn--primary" type="button" data-sync-send>Emparejar Ciacco</button>
+                    <p class="sync__status" data-sync-status aria-live="polite">Buscando equipos en la red local.</p>
+                </div>
+                <div class="sync__log" data-ui>
+                    <p>Lo que viaja</p>
+                    <ul>
+                        {rows.map(([label, value]) => (
+                            <li data-sync-row><span>{label}</span>{value}</li>
+                        ))}
+                    </ul>
+                </div>
+            </div>
+
+            <div class="visual sync__stage">
+                <figure class="shot sync__pc" data-ui>
+                    <img
+                        src="/assets/shots/now-playing.webp"
+                        width="1400"
+                        height="926"
+                        alt="Ciacco en el escritorio con la pista sonando y la letra sincronizada"
+                        loading="lazy"
+                        decoding="async"
+                    />
+                </figure>
+                <div class="sync__link" data-ui aria-hidden="true"><span class="sync__packet" data-sync-packet></span></div>
+                <div class="sync__mobile" data-ui>
+                    <figure class="shot sync__phone" data-ui>
+                        <img
+                            src="/assets/shots/mobile.webp"
+                            width="560"
+                            height="716"
+                            alt="Ciacco en Android con la biblioteca y el reproductor táctil"
+                            loading="lazy"
+                            decoding="async"
+                        />
+                    </figure>
+                    <div class="sync__side" data-ui>
+                        <div class="sync__side-head">
+                            <b data-sync-state>Listo</b>
+                        </div>
+                        <ul>
+                            <li><span>Escritorio</span><em>Windows</em></li>
+                            <li><span>Móvil</span><em>Android</em></li>
+                            <li><span>Red</span><em>Local</em></li>
+                        </ul>
+                        <p class="sync__side-note">Sin cuenta, sin nube, sin abrir un puerto a internet.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>

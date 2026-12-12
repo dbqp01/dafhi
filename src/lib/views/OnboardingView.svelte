@@ -136,25 +136,25 @@
             id: 'lite',
             name: 'Lite',
             purpose: 'Móvil o CPU modesta: alinea una letra que ya existe.',
-            specs: 'wav2vec2 int8 · ~380 MB',
+            specs: 'wav2vec2 int8, ~380 MB',
         },
         {
             id: 'basic',
             name: 'Turbo',
             purpose: 'Escritorio, GPU opcional: escribe la letra y la alinea.',
-            specs: 'Whisper turbo q8 + wav2vec2 · ~1.1 GB',
+            specs: 'Whisper turbo q8 + wav2vec2, ~1.1 GB',
         },
         {
             id: 'medium',
             name: 'Studio',
             purpose: 'Escritorio potente: máxima precisión al escribir desde el audio.',
-            specs: 'Whisper large-v3 f16 + wav2vec2 · NVIDIA 5 GB · ~3.4 GB',
+            specs: 'Whisper large-v3 f16 + wav2vec2, NVIDIA 5 GB, ~3.4 GB',
         },
         {
             id: 'auto',
             name: 'Smart',
             purpose: 'Automático: alinea si hay letra y usa Whisper si falta.',
-            specs: 'Lite · Turbo · Studio si hace falta',
+            specs: 'Lite, Turbo o Studio si hace falta',
         },
     ];
 
@@ -363,14 +363,14 @@
 
     let stepLabel = $derived(step === 0 ? 'Bienvenida' : `Paso ${step} de 5`);
     let footerMeta = $derived(
-        step === LAST_STEP ? 'Puedes cambiar todo desde Ajustes' : '5 pasos · alrededor de 2 minutos',
+        step === LAST_STEP ? 'Puedes cambiar todo desde Ajustes' : '5 pasos, alrededor de 2 minutos',
     );
 
     let summaryRows = $derived([
         {
             id: 'appearance',
             term: 'Apariencia',
-            value: `${themeLabel} · ${accentName}`,
+            value: `${themeLabel}, ${accentName}`,
             step: 1,
         },
         {
@@ -379,19 +379,19 @@
             value:
                 appStore.folders.length === 0
                     ? 'Sin carpetas'
-                    : `${appStore.tracks.length} pistas · ${appStore.albums.length} álbumes`,
+                    : `${appStore.tracks.length} pistas, ${appStore.albums.length} álbumes`,
             step: 2,
         },
         {
             id: 'audio',
             term: 'Audio',
-            value: `${appStore.crossfadeSeconds === 0 ? 'Sin fundido' : `Fundido ${appStore.crossfadeSeconds} s`} · ${appStore.settings.gaplessPlayback ? 'Sin pausas' : 'Con pausas'}`,
+            value: `${appStore.crossfadeSeconds === 0 ? 'Sin fundido' : `Fundido ${appStore.crossfadeSeconds} s`}, ${appStore.settings.gaplessPlayback ? 'Sin pausas' : 'Con pausas'}`,
             step: 3,
         },
         {
             id: 'lyrics',
             term: 'Letras',
-            value: `${appStore.settings.downloadLyricsOnline ? 'Online' : 'Solo locales'} · ${appStore.settings.saveLyricsToLrc ? '.lrc' : 'Sin .lrc'} · ${planName}${appStore.settings.enableDiscordRichPresence && !isAndroidUA ? ' · Discord' : ''}`,
+            value: `${appStore.settings.downloadLyricsOnline ? 'Online' : 'Solo locales'}, ${appStore.settings.saveLyricsToLrc ? '.lrc' : 'Sin .lrc'}, ${planName}${appStore.settings.enableDiscordRichPresence && !isAndroidUA ? ', Discord' : ''}`,
             step: 4,
         },
     ]);
@@ -713,7 +713,7 @@
                             Configura lo esencial en unos minutos y empieza a escuchar.
                         </p>
                         <p class="ob-note">
-                            5 pasos · alrededor de 2 minutos · puedes saltarlo cuando quieras
+                            5 pasos, unos 2 minutos. Puedes saltarlo cuando quieras.
                         </p>
                     </div>
 
@@ -818,7 +818,7 @@
                             <div class="ob-label-line">
                                 <span class="ob-label">Acento</span>
                                 <span class="ob-value tabular-num"
-                                    >{accentName} · {appStore.settings.accentColor.toUpperCase()}</span
+                                    >{accentName}, {appStore.settings.accentColor.toUpperCase()}</span
                                 >
                             </div>
                             <div class="ob-dots" role="radiogroup" aria-label="Color de acento">
@@ -1024,7 +1024,7 @@
                                 </div>
                             </div>
                             <p class="ob-caption">
-                                Vista previa en vivo · el acento se aplica a toda la app
+                                Vista previa en vivo. El acento se aplica a toda la app.
                             </p>
                         </div>
                     </div>
@@ -1098,7 +1098,7 @@
                                     <span>{appStore.tracks.length === 1 ? 'pista' : 'pistas'}</span>
                                 </span>
                                 <span class="ob-value tabular-num">
-                                    {appStore.albums.length} álbumes · {appStore.artists.length}
+                                    {appStore.albums.length} álbumes, {appStore.artists.length}
                                     artistas
                                 </span>
                             </div>
@@ -4168,8 +4168,27 @@
             gap: 18px;
         }
 
+        /* No eyebrow on the phone: the headline carries the step. */
         .ob-eyebrow {
-            margin-bottom: -8px;
+            display: none;
+        }
+
+        .ob-title,
+        .ob-title.hero {
+            font-family: var(--font-display);
+            font-weight: 500;
+            letter-spacing: -0.02em;
+        }
+
+        .ob-label,
+        .ob-color-title,
+        .ob-xp-lock,
+        .ob-teaser-state {
+            font-size: 11.5px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+            color: var(--text-secondary);
         }
 
         .ob-lede {
@@ -4182,6 +4201,14 @@
             padding: 0 16px var(--safe-bottom);
         }
 
+        /* Flat bars: a 16px backdrop blur over scrolling content re-blurs every frame. */
+        .ob-chrome,
+        .ob-footer {
+            background: var(--bg-primary);
+            backdrop-filter: none;
+            -webkit-backdrop-filter: none;
+        }
+
         .ob-footer-meta {
             display: none;
         }
@@ -4191,20 +4218,32 @@
             justify-content: flex-end;
         }
 
+        /* The primary action owns the remaining thumb width; Atrás stays compact. */
+        .ob-btn-primary {
+            flex: 1 1 auto;
+            justify-content: center;
+        }
+
         .ob-btn-ghost {
             padding: 0 14px;
         }
 
         .ob-segmented button {
-            min-height: 42px;
+            min-height: 44px;
             height: auto;
             white-space: normal;
             line-height: 1.2;
         }
 
+        /* 44px hit areas on the first screens a phone user meets. */
+        .ob-btn,
+        .ob-btn-primary {
+            min-height: 44px;
+        }
+
         .ob-dot {
-            width: 34px;
-            height: 34px;
+            width: 44px;
+            height: 44px;
         }
 
         .ob-dot span {
@@ -4214,8 +4253,8 @@
 
         .ob-dot-sm,
         .ob-dot-more {
-            width: 34px;
-            height: 34px;
+            width: 44px;
+            height: 44px;
         }
 
         .ob-dot-sm span {
@@ -4224,7 +4263,7 @@
         }
 
         .ob-xp-tab {
-            height: 38px;
+            height: 44px;
             padding: 0 10px;
         }
 

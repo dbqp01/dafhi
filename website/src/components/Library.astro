@@ -1,0 +1,76 @@
+---
+import AppLogo from './AppLogo.astro';
+import { wall } from '../data/tracks.js';
+
+const covers = wall.filter((src) => !/(cover-03|cover-07|cover-08)\.webp$/.test(src));
+
+const specs = [
+    ['Formatos', 'FLAC, MP3, OGG, WAV y más'],
+    ['Índice', 'SQLite en tu disco'],
+    ['Carpetas', 'Las que tú elijas'],
+];
+
+const principles = [
+    ['Local', 'Tu carpeta no se sube a ningún sitio'],
+    ['Sin cuentas', 'Nada que registrar ni recordar'],
+    ['Sin telemetría', 'La app no cuenta lo que escuchas'],
+    ['Abierto', 'El código está en GitHub'],
+];
+---
+
+<section class="library g2 section" id="biblioteca" aria-labelledby="biblioteca-h">
+    <div class="wrap">
+        <div class="group split grid">
+            <div class="copy">
+                <h2 id="biblioteca-h">La música de tu biblioteca, sin nube.</h2>
+                <p class="t-lead">
+                    Ciacco recorre tus carpetas y arma el catálogo: artistas, álbumes, géneros y carátulas. Nada sale del equipo.
+                </p>
+                <dl class="facts" data-ui>
+                    {specs.map(([term, value]) => (
+                        <div>
+                            <dt>{term}</dt>
+                            <dd>{value}</dd>
+                        </div>
+                    ))}
+                </dl>
+            </div>
+            <div class="visual">
+                <figure class="shot">
+                    <img
+                        src="/assets/shots/collection.webp"
+                        width="1400"
+                        height="926"
+                        alt="La biblioteca completa de Ciacco: rejilla de álbumes con la barra lateral de colecciones"
+                        loading="lazy"
+                        decoding="async"
+                    />
+                </figure>
+            </div>
+        </div>
+
+        <div class="group split grid">
+            <div class="copy">
+                <p class="lib-quote">El reproductor que no te pide permiso para sonar.</p>
+                <div class="lib-brand">
+                    <AppLogo size={46} />
+                </div>
+                <dl class="stats">
+                    {principles.map(([label, note]) => (
+                        <div>
+                            <b>{label}</b>
+                            <span>{note}</span>
+                        </div>
+                    ))}
+                </dl>
+            </div>
+            <div class="visual">
+                <div class="wall" data-ui role="img" aria-label="Carátulas de la biblioteca local">
+                    {covers.map((src) => (
+                        <span class="wall__cover"><img src={src} alt="" loading="lazy" decoding="async" /></span>
+                    ))}
+                </div>
+            </div>
+        </div>
+    </div>
+</section>

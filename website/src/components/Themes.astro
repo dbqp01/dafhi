@@ -1,0 +1,77 @@
+---
+import { themes } from '../data/tracks.js';
+
+const current = themes.find((theme) => theme.id === 'claro') ?? themes[0];
+const notes = [
+    ['10 temas', 'Claro, oscuro y AMOLED'],
+    ['Acento', 'Sale de la carátula'],
+    ['Contraste', 'Texto legible en cada base'],
+];
+---
+
+<section class="themes section" id="temas" aria-labelledby="temas-h">
+    <div class="wrap">
+        <div class="grid split">
+            <div class="copy">
+                <h2 id="temas-h">Tu música cambia de tema.</h2>
+                <p class="t-lead">
+                    El tema no es un filtro encima de la app: cambia el fondo, el texto y el acento. Y el acento puede salir de la carátula que suena.
+                </p>
+                <div class="themes__picker">
+                    <span class="themes__label">Elige un tema</span>
+                    <div class="themes__chips" role="group" aria-label="Temas de Ciacco">
+                        {themes.map((theme) => (
+                            <button
+                                class="theme-chip"
+                                type="button"
+                                data-theme-id={theme.id}
+                                data-theme-name={theme.name}
+                                data-theme-bg={theme.bg}
+                                data-theme-ink={theme.ink}
+                                data-theme-accent={theme.accent}
+                                aria-pressed={theme.id === current.id ? 'true' : 'false'}
+                                style={`--dot:${theme.accent}`}
+                            >
+                                <span class="theme-chip__dot"></span>
+                                {theme.name}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <dl class="facts" data-ui>
+                    {notes.map(([term, value]) => (
+                        <div>
+                            <dt>{term}</dt>
+                            <dd>{value}</dd>
+                        </div>
+                    ))}
+                </dl>
+            </div>
+
+            <div class="visual themes__stage">
+                <div
+                    class="mini"
+                    data-theme-mini
+                    data-ui
+                    style={`--mini-bg:${current.bg};--mini-ink:${current.ink};--mini-accent:${current.accent};--mini-muted:color-mix(in srgb, ${current.ink} 66%, ${current.bg})`}
+                    aria-hidden="true"
+                >
+                    <span class="mini__cover"></span>
+                    <span class="mini__meta"><strong>Se Va</strong><span>Cyclo</span></span>
+                    <span class="mini__time">3:39</span>
+                    <span class="mini__bar"><span></span></span>
+                </div>
+                <figure class="shot themes__shot">
+                    <img
+                        src="/assets/shots/theme-light.webp"
+                        width="1400"
+                        height="926"
+                        alt="Ciacco con el tema claro: biblioteca, barra lateral y controles sobre fondo blanco"
+                        loading="lazy"
+                        decoding="async"
+                    />
+                </figure>
+            </div>
+        </div>
+    </div>
+</section>

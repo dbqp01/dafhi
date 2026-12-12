@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "ciacco",
+  "description": "Skill y servidor MCP para operar el reproductor de música Ciacco desde Claude Code.",
+  "owner": {
+    "name": "dbqp01",
+    "url": "https://github.com/dbqp01"
+  },
+  "plugins": [
+    {
+      "name": "ciacco",
+      "description": "Controla Ciacco (reproductor local) por su CLI/MCP: biblioteca, reproducción, letras, playlists, análisis DSP y jobs.",
+      "source": "./plugins/ciacco",
+      "category": "productivity"
+    }
+  ]
+}

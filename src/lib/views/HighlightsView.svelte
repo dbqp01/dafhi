@@ -603,8 +603,24 @@
             text-align: right;
         }
 
+        .hl-kicker {
+            display: none;
+        }
+
         h1 {
-            font-size: 32px;
+            margin-top: 0;
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+        }
+
+        .hl-total-label,
+        .hl-feature-plays {
+            font-size: 12px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
         }
 
         .hl-sub {
@@ -618,6 +634,28 @@
 
         .hl-row-play {
             display: none;
+        }
+
+        /* Shared empty-state language: left-aligned start screen, serif title. */
+        .hl-empty {
+            justify-content: flex-start;
+            align-items: flex-start;
+            min-height: 0;
+            gap: 10px;
+            padding: 32px 0 0;
+            text-align: left;
+        }
+
+        .hl-empty h2 {
+            font-family: var(--font-display);
+            font-size: 22px;
+            font-weight: 500;
+            letter-spacing: -0.01em;
+            line-height: 1.2;
+        }
+
+        .hl-empty p {
+            font-size: 14px;
         }
     }
 

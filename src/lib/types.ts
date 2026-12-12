@@ -97,6 +97,58 @@ export interface Track {
     replayGainAlbumPeak: number | null;
 }
 
+export interface AnalysisFeatures {
+    spectralCentroid: number;
+    spectralRolloff: number;
+    spectralFlux: number;
+    zeroCrossingRate: number;
+    rmsDb: number;
+    tempoConfidence: number;
+    keyConfidence: number;
+    analyzedMs: number;
+}
+
+export interface TrackAnalysis {
+    audioHash: string;
+    trackPath: string;
+    fileSize: number;
+    fileMtime: number;
+    bpm: number;
+    keyRoot: number;
+    mode: string;
+    key: string;
+    energy: number;
+    valence: number;
+    arousal: number;
+    moodLabel: string;
+    moodSource: string;
+    moodConfidence: number;
+    sampled: boolean;
+    analyzerVersion: number;
+    analyzedAt: number;
+    features: AnalysisFeatures;
+}
+
+export interface SimilarTrack {
+    track: Track;
+    score: number;
+}
+
+export type JobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+
+export interface Job {
+    id: string;
+    kind: string;
+    state: JobState;
+    progress: number;
+    message: string;
+    error: string | null;
+    trackId: number | null;
+    audioHash: string | null;
+    createdAt: number;
+    updatedAt: number;
+}
+
 export interface Album {
     albumKey: string;
     title: string;
@@ -323,6 +375,16 @@ export interface UpdateProgress {
 
 export type SyncProfile = 'original' | 'compact192' | 'compact256';
 
+/** Best-effort WAN port mapping (UPnP / NAT-PMP / PCP). */
+export interface SyncGatewayInfo {
+    available: boolean;
+    url: string | null;
+    externalIp: string | null;
+    externalPort: number;
+    localPort: number;
+    error: string | null;
+}
+
 export interface SyncServerInfo {
     running: boolean;
     url: string | null;
@@ -331,11 +393,37 @@ export interface SyncServerInfo {
     profile: SyncProfile;
     trackCount: number;
     port: number;
+    wanUrl: string | null;
+    wanQrSvg: string | null;
+    gateway: SyncGatewayInfo;
 }
 
 export interface SyncPairing {
     url: string;
     token: string;
+    /** Public endpoint learned from the PC, tried when the LAN URL fails. */
+    remoteUrl: string | null;
+    /** A sync was interrupted and should resume on next launch. */
+    pendingSync: boolean;
+}
+
+/** Remote transport actions the phone can send to the paired PC. */
+export type SyncRemoteAction =
+    | 'toggle'
+    | 'play'
+    | 'pause'
+    | 'next'
+    | 'previous'
+    | 'seek'
+    | 'volume'
+    | 'play-track';
+
+/** `sync-control` event: a paired phone asked this PC to change playback. */
+export interface SyncControlEvent {
+    action: SyncRemoteAction;
+    positionMs?: number;
+    volume?: number;
+    path?: string;
 }
 
 export interface DiscoveredSyncServer {
@@ -387,6 +475,14 @@ export interface SyncResult {
     statsApplied: number;
 }
 
+/** Logical (DPI-independent) window rectangle persisted by the floating player. */
+export interface FloatingBounds {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
+
 export interface AppSettings {
     theme: 'dark' | 'light' | 'system';
     accentColor: string;
@@ -432,4 +528,6 @@ export interface AppSettings {
     syncToken?: string;
     /** Completed onboarding version; 0 shows the first-run tour. */
     onboardingVersion: number;
+    /** Reopens the floating player when Ciacco starts (desktop only). */
+    floatingPlayerEnabled: boolean;
 }

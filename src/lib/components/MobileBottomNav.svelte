@@ -11,22 +11,29 @@
         { id: 'genres', label: 'Géneros', icon: Tag },
     ] satisfies { id: NavSection; label: string; icon: unknown }[];
 
-    let activeTabIndex = $derived(tabs.findIndex((t) => t.id === appStore.activeSection));
+    // Sections opened from Inicio keep Inicio lit; tapping it still goes home (not view-back).
+    const underHome = new Set<NavSection>([
+        'home',
+        'highlights',
+        'tracks',
+        'folders',
+        'playlists',
+        'now-playing',
+        'settings',
+    ]);
 </script>
 
 <nav class="mobile-bottom-nav" aria-label="Navegación principal">
-    {#if activeTabIndex >= 0}
-        <span class="m-nav-indicator" style="--i:{activeTabIndex}" aria-hidden="true"></span>
-    {/if}
     {#each tabs as tab (tab.id)}
-        {@const isActive = appStore.activeSection === tab.id}
+        {@const selected = appStore.activeSection === tab.id}
+        {@const isActive = tab.id === 'home' ? underHome.has(appStore.activeSection) : selected}
         {@const Icon = tab.icon}
         <button
             class="m-nav-item"
             class:active={isActive}
             aria-current={isActive ? 'page' : undefined}
             onclick={() => {
-                if (isActive) {
+                if (selected) {
                     appStore.runViewBack();
                 } else {
                     appStore.setSection(tab.id);
@@ -53,69 +60,38 @@
             grid-template-columns: repeat(4, minmax(0, 1fr));
             height: calc(var(--mobile-nav-height) + var(--safe-bottom));
             padding-bottom: var(--safe-bottom);
-            /* Opaque by default: touch devices would re-run a 24 px blur over the
+            /* Opaque by default: touch devices would re-run a blur over the
                animating bloom every frame (see PlaybackBar for the same trade). */
-            background: color-mix(in srgb, var(--bg-footer) 94%, transparent);
-            border-top: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-            box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 7%, transparent);
+            background: var(--bg-footer);
+            border-top: 1px solid var(--border-subtle);
             flex-shrink: 0;
             z-index: 50;
         }
 
         @media (hover: hover) and (pointer: fine) {
             .mobile-bottom-nav {
-                background: color-mix(in oklab, var(--bg-footer) 58%, transparent);
-                backdrop-filter: blur(24px) saturate(1.3);
-                -webkit-backdrop-filter: blur(24px) saturate(1.3);
-            }
-
-            :global(:root[data-theme='light']) .mobile-bottom-nav {
-                background: color-mix(in oklab, var(--bg-footer) 76%, transparent);
+                background: color-mix(in oklab, var(--bg-footer) 82%, transparent);
+                backdrop-filter: blur(18px) saturate(1.2);
+                -webkit-backdrop-filter: blur(18px) saturate(1.2);
             }
         }
 
         :global(:root[data-lite='true']) .mobile-bottom-nav {
             backdrop-filter: none;
             -webkit-backdrop-filter: none;
-            background: color-mix(in oklab, var(--bg-footer) 96%, transparent);
-        }
-
-        /* Same glide as the desktop rail: one glassy capsule travels between tabs on GPU. */
-        .m-nav-indicator {
-            position: absolute;
-            top: 6px;
-            bottom: calc(var(--safe-bottom) + 6px);
-            left: 0;
-            width: 25%;
-            transform: translate3d(calc(var(--i) * 100%), 0, 0);
-            transition: transform 340ms var(--ease-out-quart);
-            pointer-events: none;
-        }
-
-        .m-nav-indicator::after {
-            content: '';
-            position: absolute;
-            inset: 0 8px;
-            border-radius: 14px;
-            background: color-mix(in oklab, var(--accent-soft) 95%, transparent);
-            border: 1px solid color-mix(in oklab, var(--accent-color) 24%, transparent);
-            box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text-primary) 10%, transparent);
-        }
-
-        :global(:root[data-theme='light']) .m-nav-indicator::after {
-            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+            background: var(--bg-footer);
         }
 
         .m-nav-item {
             position: relative;
-            z-index: 1;
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
             gap: 3px;
             min-height: 48px;
-            color: var(--text-muted);
+            /* 11.5px muted text was 3.2:1 on the light footer. */
+            color: var(--text-secondary);
             transition: color var(--dur-fast) var(--ease-out-quart);
         }
 
@@ -127,23 +103,28 @@
             display: grid;
             place-items: center;
             transition:
-                transform 240ms var(--ease-spring),
+                transform 180ms var(--ease-out-quart),
                 color var(--dur-fast) var(--ease-out-quart);
         }
 
         .m-nav-item.active .m-nav-icon {
             color: var(--accent-text);
-            transform: translate3d(0, -1px, 0);
-            animation: m-nav-pop 280ms var(--ease-spring) both;
         }
 
         .m-nav-item:active .m-nav-icon {
-            transform: scale(0.86);
+            transform: scale(0.9);
+        }
+
+        .m-nav-item:focus-visible {
+            outline: 2px solid var(--accent-ring);
+            outline-offset: -6px;
+            border-radius: 12px;
         }
 
         .m-nav-label {
             font-size: 11.5px;
             font-weight: 500;
+            letter-spacing: 0;
             transition: opacity var(--dur-fast) var(--ease-out-quart);
         }
 
@@ -155,28 +136,10 @@
             opacity: 0.78;
         }
 
-        @keyframes m-nav-pop {
-            0% {
-                transform: translate3d(0, 1px, 0) scale(0.88);
-            }
-            65% {
-                transform: translate3d(0, -2px, 0) scale(1.1);
-            }
-            100% {
-                transform: translate3d(0, -1px, 0) scale(1);
-            }
-        }
-
         @media (prefers-reduced-motion: reduce) {
-            .m-nav-indicator,
             .m-nav-icon,
             .m-nav-label {
                 transition: none;
-            }
-
-            .m-nav-item.active .m-nav-icon {
-                animation: none;
-                transform: none;
             }
 
             .m-nav-item:active .m-nav-icon {

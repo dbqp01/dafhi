@@ -466,7 +466,7 @@
                                     paused={!appStore.playback.isPlaying ||
                                         appStore.playback.isPaused}
                                     cover="always"
-                                    artistLine={`${formatTrackArtist(track)}${track.albumTitle ? ` · ${track.albumTitle}` : ''}`}
+                                    artistLine={`${formatTrackArtist(track)}${track.albumTitle ? `, ${track.albumTitle}` : ''}`}
                                     style="height: {row.size}px; transform: translate3d(0, {row.start}px, 0);"
                                 />
                             {/if}
@@ -941,6 +941,49 @@
             background: var(--bg-primary);
         }
 
+        /* Empty folder pane reads as a start screen, not a centered placeholder. */
+        .empty-pane {
+            justify-content: flex-start;
+            align-items: stretch;
+            gap: 10px;
+            padding: 24px 16px 0;
+            text-align: left;
+        }
+
+        .empty-folders {
+            padding: 0 16px;
+        }
+
+        .folder-pane .pane-head {
+            align-items: center;
+            padding: 16px 16px 12px;
+        }
+
+        .folder-pane .pane-head::after {
+            left: 16px;
+            right: 16px;
+        }
+
+        .folder-pane .pane-kicker {
+            display: none;
+        }
+
+        .folder-pane .pane-title {
+            font-family: var(--font-display);
+            font-size: 30px;
+            font-weight: 500;
+            letter-spacing: -0.015em;
+            line-height: 1.05;
+        }
+
+        .section-label {
+            font-size: 12.5px;
+            font-weight: 500;
+            letter-spacing: 0;
+            text-transform: none;
+            color: var(--text-secondary);
+        }
+
         .path-input,
         .add-submit {
             height: 44px;
@@ -999,6 +1042,25 @@
         .shuffle-icon {
             width: 44px;
             height: 44px;
+        }
+
+        /* Negative block margin keeps the row visually compact around a 44px target. */
+        .crumb-btn {
+            display: inline-flex;
+            align-items: center;
+            min-height: 44px;
+            padding: 0 7px;
+            margin-block: -10px;
+        }
+
+        .nested-toggle,
+        .manual-link-btn {
+            min-height: 44px;
+        }
+
+        .manual-link-btn {
+            display: inline-flex;
+            align-items: center;
         }
 
         .mobile-subfolders-strip {

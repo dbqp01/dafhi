@@ -1,0 +1,639 @@
+.site-header {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    height: var(--header-h);
+    border-bottom: 1px solid transparent;
+    transition:
+        background-color 0.4s var(--ease-out),
+        border-color 0.4s var(--ease-out),
+        backdrop-filter 0.4s var(--ease-out);
+}
+
+.site-header.is-scrolled {
+    background: color-mix(in srgb, var(--paper) 82%, transparent);
+    border-bottom-color: var(--line);
+    backdrop-filter: blur(18px) saturate(1.2);
+}
+
+.site-header__inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2rem;
+}
+
+.site-nav {
+    display: flex;
+    align-items: center;
+    gap: 1.7rem;
+}
+
+.site-nav a {
+    position: relative;
+    padding-block: 0.4rem;
+    color: var(--ink-soft);
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: color 0.25s var(--ease-out);
+}
+
+.site-nav a::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 1px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: right;
+    transition: transform 0.35s var(--ease-out);
+}
+
+.site-nav a:hover {
+    color: var(--ink);
+}
+
+.site-nav a:hover::after {
+    transform: scaleX(1);
+    transform-origin: left;
+}
+
+.site-header__actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.menu-toggle {
+    display: none;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    cursor: pointer;
+}
+
+.menu-toggle__lines {
+    display: grid;
+    gap: 5px;
+    place-items: center;
+}
+
+.menu-toggle__lines span {
+    display: block;
+    width: 16px;
+    height: 1.5px;
+    background: currentColor;
+    transition: transform 0.3s var(--ease-out), opacity 0.3s var(--ease-out);
+}
+
+.menu-toggle[aria-expanded='true'] .menu-toggle__lines span:first-child {
+    transform: translateY(3.25px) rotate(45deg);
+}
+
+.menu-toggle[aria-expanded='true'] .menu-toggle__lines span:last-child {
+    transform: translateY(-3.25px) rotate(-45deg);
+}
+
+.mobile-menu {
+    display: none;
+}
+
+.hero {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-height: 100svh;
+    padding-top: calc(var(--header-h) + 24px);
+    overflow: clip;
+    isolation: isolate;
+    background:
+        radial-gradient(ellipse 70% 55% at 68% 28%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent 70%),
+        radial-gradient(ellipse 55% 45% at 24% 62%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
+        var(--paper);
+}
+
+.hero__aurora {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0.95;
+    pointer-events: none;
+}
+
+.hero::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--paper) 78%, transparent) 0%,
+        color-mix(in srgb, var(--paper) 36%, transparent) 42%,
+        transparent 68%
+    );
+    pointer-events: none;
+}
+
+.hero__grain {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    opacity: 0.14;
+    mix-blend-mode: soft-light;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.55'/%3E%3C/svg%3E");
+    background-size: 160px 160px;
+}
+
+.hero__grid {
+    position: relative;
+    z-index: 3;
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    gap: clamp(2rem, 5vw, 4.5rem);
+    align-items: center;
+    padding-bottom: clamp(2.5rem, 5vh, 4rem);
+}
+
+.hero__copy {
+    min-width: 0;
+}
+
+.hero__title {
+    max-width: 12ch;
+    font-family: var(--font-display);
+    font-size: clamp(3.2rem, 6.5vw, 6.6rem);
+    font-weight: 400;
+    line-height: 0.9;
+    letter-spacing: -0.035em;
+    text-wrap: balance;
+    overflow-wrap: break-word;
+}
+
+.hero__line {
+    display: block;
+    overflow: hidden;
+    padding-bottom: 0.06em;
+}
+
+.hero__line > span {
+    display: block;
+}
+
+.hero__accent {
+    color: var(--accent);
+}
+
+.hero__lead {
+    max-width: 34ch;
+    margin-top: 1.6rem;
+    color: var(--ink-soft);
+    font-size: clamp(1.02rem, 1.35vw, 1.16rem);
+    line-height: 1.6;
+}
+
+.hero__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 2rem;
+}
+
+.hero__fact {
+    margin-top: 1.15rem;
+    color: var(--ink-soft);
+    font-size: 0.8rem;
+}
+
+.hero__stage {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+}
+
+.hero__stage::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 6% -6%;
+    background: radial-gradient(ellipse at center, color-mix(in srgb, var(--accent) 22%, transparent), transparent 66%);
+    filter: blur(48px);
+    opacity: 0.85;
+    pointer-events: none;
+}
+
+.ticker {
+    position: relative;
+    z-index: 3;
+    overflow: hidden;
+    border-top: 1px solid var(--line);
+    padding-block: 1.1rem;
+    background: color-mix(in srgb, var(--paper) 40%, transparent);
+}
+
+.ticker__track {
+    display: flex;
+    width: max-content;
+    gap: 2.6rem;
+    animation: ticker 28s linear infinite;
+}
+
+.ticker:hover .ticker__track {
+    animation-play-state: paused;
+}
+
+.ticker__track span {
+    color: var(--muted);
+    font-family: var(--font-display);
+    font-size: 1.08rem;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.ticker__track span:nth-child(3n) {
+    color: var(--ink-soft);
+}
+
+@property --frame-accent {
+    syntax: '<color>';
+    inherits: true;
+    initial-value: #b58cff;
+}
+
+.frame {
+    width: 100%;
+    max-width: 620px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-stage);
+    font-size: 11px;
+    transition: --frame-accent 0.8s var(--ease-out);
+}
+
+.frame__body {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr);
+}
+
+.frame__rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    padding: 12px 0;
+    border-right: 1px solid var(--line);
+    background: var(--paper-raised);
+}
+
+.frame__logo {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--surface-2);
+}
+
+.frame__logo img {
+    width: 20px;
+    height: 20px;
+}
+
+.frame__rail-group,
+.frame__rail-foot {
+    display: grid;
+    gap: 6px;
+}
+
+.frame__rail-foot {
+    margin-top: auto;
+}
+
+.frame__icon {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    color: var(--muted);
+}
+
+.frame__icon svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.frame__icon.is-active {
+    background: color-mix(in srgb, var(--frame-accent) 14%, transparent);
+    color: var(--frame-accent);
+}
+
+.frame__main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.frame__top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px 0;
+}
+
+.frame__crumb {
+    color: var(--ink-soft);
+    font-size: 11px;
+}
+
+.frame__search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 142px;
+    padding: 5px 9px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--paper-raised);
+    color: var(--muted);
+    font-size: 9.5px;
+}
+
+.frame__search svg {
+    width: 11px;
+    height: 11px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+}
+
+.frame__greet {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px 10px;
+}
+
+.frame__hello {
+    font-family: var(--font-display);
+    font-size: 23px;
+    line-height: 1;
+}
+
+.frame__headline {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 9.5px;
+}
+
+.frame__count {
+    padding: 3px 7px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--muted);
+    font-size: 8.5px;
+    white-space: nowrap;
+}
+
+.frame__now {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 12px;
+    margin: 0 14px;
+    padding: 10px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--frame-accent) 12%, var(--paper-raised)), var(--paper-raised) 58%);
+}
+
+.frame__art {
+    position: relative;
+    min-width: 0;
+}
+
+.frame__art img {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 9px;
+    object-fit: cover;
+    box-shadow: 0 12px 30px -14px var(--scrim);
+}
+
+.frame__art-glow {
+    position: absolute;
+    inset: 14%;
+    z-index: 0;
+    background: var(--frame-accent);
+    filter: blur(24px);
+    opacity: 0.32;
+}
+
+.frame__now-copy {
+    min-width: 0;
+    padding-top: 2px;
+}
+
+.frame__kicker {
+    color: var(--muted);
+    font-size: 8.5px;
+}
+
+.frame__title {
+    margin-top: 4px;
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.frame__artist {
+    margin-top: 1px;
+    color: var(--ink-soft);
+    font-size: 10px;
+}
+
+.frame__album {
+    margin-top: 1px;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 8.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.frame__lyric {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.18em;
+    margin-top: 9px;
+    color: var(--ink-soft);
+    font-family: var(--font-display);
+    font-size: 11px;
+    line-height: 1.35;
+}
+
+.frame__lyric .w {
+    opacity: 0.5;
+    transition: opacity 0.35s var(--ease-out), color 0.35s var(--ease-out);
+}
+
+.frame__lyric .w.is-lit {
+    opacity: 1;
+    color: var(--frame-accent);
+}
+
+.frame__shelf {
+    padding: 12px 14px 14px;
+}
+
+.frame__shelf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 7px;
+    color: var(--muted);
+    font-size: 9px;
+}
+
+.frame__shelf-row {
+    display: flex;
+    gap: 6px;
+}
+
+.frame__shelf-row img {
+    flex: 1;
+    width: 0;
+    min-width: 0;
+    aspect-ratio: 1;
+    border-radius: 6px;
+    object-fit: cover;
+}
+
+.frame__bar {
+    margin-top: auto;
+    border-top: 1px solid var(--line);
+    padding: 8px 14px 10px;
+}
+
+.frame__bar-track {
+    height: 2px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: var(--surface-3);
+}
+
+.frame__bar-fill {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--frame-accent);
+    transform: scaleX(0);
+    transform-origin: left center;
+}
+
+.frame__bar-inner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.frame__mini {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+}
+
+.frame__mini img {
+    width: 28px;
+    height: 28px;
+    border-radius: 5px;
+    object-fit: cover;
+}
+
+.frame__mini div {
+    min-width: 0;
+}
+
+.frame__mini p {
+    overflow: hidden;
+    font-size: 9px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.frame__mini span {
+    display: block;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 8px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.frame__controls {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.frame__icon--small {
+    width: 22px;
+    height: 22px;
+}
+
+.frame__icon--small svg {
+    width: 12px;
+    height: 12px;
+}
+
+.frame__icon--play {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--frame-accent);
+    color: var(--accent-ink);
+}
+
+.frame__icon--play svg {
+    width: 13px;
+    height: 13px;
+    fill: currentColor;
+    stroke: none;
+}
+
+.frame__time {
+    display: flex;
+    gap: 5px;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 7.5px;
+}

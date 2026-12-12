@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onMount } from 'svelte';
-    import { Monitor } from 'lucide-svelte';
-    import { getLanSyncNowPlayingCmd, isTauriRuntime } from '../api';
+    import { Monitor, Pause, Play, SkipBack, SkipForward } from 'lucide-svelte';
+    import { getLanSyncNowPlayingCmd, isTauriRuntime, sendLanSyncControlCmd } from '../api';
     import { appStore } from '../stores/app.svelte';
     import type { SyncNowPlaying } from '../types';
     import CoverArt from './CoverArt.svelte';
@@ -39,11 +39,36 @@
         return hit?.artworkId ?? null;
     });
 
+    let controlling = $state(false);
+    let controlTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // The PC owns the queue; forward the action and re-read its live state.
+    async function control(action: 'toggle' | 'next' | 'previous') {
+        if (controlling) return;
+        controlling = true;
+        try {
+            await sendLanSyncControlCmd(action);
+            controlTimer = setTimeout(() => {
+                controlTimer = null;
+                void poll();
+            }, 350);
+        } catch {
+            appStore.showToast('No se pudo controlar el PC');
+        } finally {
+            controlling = false;
+        }
+    }
+
     let polling = false;
+    let pollQueued = false;
     async function poll() {
-        if (polling || document.hidden) return;
+        if (document.hidden) return;
         if (!appStore.savedSyncPairing) {
             remote = null;
+            return;
+        }
+        if (polling) {
+            pollQueued = true;
             return;
         }
         polling = true;
@@ -53,32 +78,52 @@
             remote = null;
         } finally {
             polling = false;
+            if (pollQueued) {
+                pollQueued = false;
+                void poll();
+            }
         }
     }
+
+    let pageVisible = $state(true);
 
     onMount(() => {
         if (!isTauriRuntime()) return;
         void appStore.loadSyncPairing();
-        void poll();
-        const pollTimer = setInterval(() => void poll(), 4000);
-        const tick = setInterval(() => {
-            if (playing) now = Date.now();
-        }, 1000);
+        pageVisible = !document.hidden;
         const onVisible = () => {
-            if (!document.hidden) void poll();
+            pageVisible = !document.hidden;
         };
         document.addEventListener('visibilitychange', onVisible);
         return () => {
-            clearInterval(pollTimer);
-            clearInterval(tick);
+            if (controlTimer) clearTimeout(controlTimer);
             document.removeEventListener('visibilitychange', onVisible);
+        };
+    });
+
+    // Idle phones keep no timers: poll only while paired and on screen, and run
+    // the 1 s progress tick only while the PC is actually playing.
+    $effect(() => {
+        if (!isTauriRuntime() || !appStore.savedSyncPairing || !pageVisible) return;
+        void poll();
+        const pollTimer = setInterval(() => void poll(), 4000);
+        let tickTimer: ReturnType<typeof setInterval> | null = null;
+        if (playing) {
+            now = Date.now();
+            tickTimer = setInterval(() => {
+                now = Date.now();
+            }, 1000);
+        }
+        return () => {
+            clearInterval(pollTimer);
+            if (tickTimer) clearInterval(tickTimer);
         };
     });
 </script>
 
 {#if visible}
     <aside
-        class="eco-pill"
+        class="eco-remote"
         class:with-local={Boolean(appStore.playback.currentTrack)}
         aria-label="Reproducción en {remote?.device ?? 'PC'}"
     >
@@ -95,8 +140,41 @@
         <span class="eco-meta">
             <span class="eco-title truncate" aria-live="polite">{remote?.title}</span>
             <span class="eco-sub truncate">
-                {remote?.artist ?? 'En tu PC'}{#if !playing} · En pausa{/if}
+                {remote?.artist ?? 'En tu PC'}{#if !playing}, en pausa{/if}
             </span>
+        </span>
+        <span class="eco-controls">
+            <button
+                type="button"
+                class="eco-ctrl"
+                aria-label="Canción anterior en el PC"
+                disabled={controlling}
+                onclick={() => void control('previous')}
+            >
+                <SkipBack size={14} />
+            </button>
+            <button
+                type="button"
+                class="eco-ctrl eco-ctrl-main"
+                aria-label={playing ? 'Pausar en el PC' : 'Reproducir en el PC'}
+                disabled={controlling}
+                onclick={() => void control('toggle')}
+            >
+                {#if playing}
+                    <Pause size={14} />
+                {:else}
+                    <Play size={14} />
+                {/if}
+            </button>
+            <button
+                type="button"
+                class="eco-ctrl"
+                aria-label="Siguiente canción en el PC"
+                disabled={controlling}
+                onclick={() => void control('next')}
+            >
+                <SkipForward size={14} />
+            </button>
         </span>
         <span class="eco-wave" class:paused={!playing} aria-hidden="true">
             <i></i><i></i><i></i>
@@ -108,7 +186,7 @@
 {/if}
 
 <style>
-    .eco-pill {
+    .eco-remote {
         position: fixed;
         right: 16px;
         bottom: calc(var(--footer-height) + 12px);
@@ -119,7 +197,7 @@
         width: max-content;
         max-width: min(380px, calc(100vw - 32px));
         padding: 7px 12px 7px 10px;
-        border-radius: 999px;
+        border-radius: 12px;
         background: var(--surface-card);
         border: 1px solid var(--surface-card-border);
         box-shadow: var(--surface-card-shadow);
@@ -133,8 +211,8 @@
         gap: 4px;
         flex: 0 0 auto;
         max-width: 112px;
-        padding: 3px 8px;
-        border-radius: 999px;
+        padding: 3px 7px;
+        border-radius: 5px;
         font-family: var(--font-mono);
         font-size: 9.5px;
         font-weight: 500;
@@ -166,6 +244,49 @@
     .eco-sub {
         font-size: 11px;
         color: var(--text-muted);
+    }
+
+    .eco-controls {
+        display: inline-flex;
+        align-items: center;
+        gap: 1px;
+        flex: 0 0 auto;
+    }
+
+    .eco-ctrl {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border: none;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--text-secondary);
+        cursor: pointer;
+        transition:
+            color 140ms ease,
+            background-color 140ms ease;
+    }
+
+    .eco-ctrl:hover:not(:disabled) {
+        color: var(--text-primary);
+        background: var(--bg-hover);
+    }
+
+    .eco-ctrl:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+
+    .eco-ctrl:focus-visible {
+        outline: 2px solid var(--accent-ring);
+        outline-offset: 1px;
+    }
+
+    .eco-ctrl-main {
+        color: var(--text-primary);
     }
 
     /* Three bars that breathe only while the PC is actually playing. */
@@ -245,22 +366,56 @@
     }
 
     @media (max-width: 768px) {
-        .eco-pill {
-            left: 10px;
-            right: 10px;
-            bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 10px);
+        .eco-remote {
+            left: 12px;
+            right: 12px;
+            bottom: calc(var(--mobile-nav-height) + var(--safe-bottom) + 8px);
+            width: auto;
             max-width: none;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 12px;
         }
 
-        .eco-pill.with-local {
+        .eco-remote.with-local {
             bottom: calc(
-                var(--mobile-nav-height) + var(--mobile-mini-bar-height) + var(--safe-bottom) + 10px
+                var(--mobile-nav-height) + var(--mobile-mini-bar-height) + var(--safe-bottom) + 8px
             );
+        }
+
+        /* The phone controls the PC; the device badge and the wave are desktop garnish. */
+        .eco-device,
+        .eco-wave {
+            display: none;
+        }
+
+        .eco-ctrl {
+            width: 44px;
+            height: 44px;
+        }
+
+        .eco-ctrl-main {
+            background: var(--accent-color);
+            color: var(--color-on-accent);
+        }
+
+        .eco-title {
+            font-size: 13.5px;
+        }
+
+        .eco-sub {
+            font-size: 12px;
+        }
+
+        .eco-progress {
+            left: 14px;
+            right: 14px;
+            bottom: 4px;
         }
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .eco-pill,
+        .eco-remote,
         .eco-wave i {
             animation: none;
         }

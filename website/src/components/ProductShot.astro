@@ -1,0 +1,58 @@
+---
+interface Props {
+    src: string;
+    alt: string;
+    width: number;
+    height: number;
+    loading?: 'eager' | 'lazy';
+    class?: string;
+}
+
+const { src, alt, width, height, loading = 'lazy', class: className = '' } = Astro.props;
+---
+
+<figure class:list={['shot', className]}>
+    <img {src} {alt} {width} {height} {loading} decoding="async" />
+    <span class="shot__glare" aria-hidden="true"></span>
+</figure>
+
+<style>
+    .shot {
+        position: relative;
+        margin: 0;
+        overflow: hidden;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--radius-lg);
+        background: var(--surface);
+        box-shadow: var(--shadow-stage);
+        transition: border-color 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .shot img {
+        display: block;
+        width: 100%;
+        height: auto;
+    }
+
+    .shot__glare {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+            115deg,
+            color-mix(in srgb, var(--ink) 12%, transparent),
+            transparent 34%
+        );
+        opacity: 0;
+        mix-blend-mode: screen;
+        pointer-events: none;
+        transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .shot:hover {
+        border-color: color-mix(in srgb, var(--accent) 32%, var(--line-strong));
+    }
+
+    .shot:hover .shot__glare {
+        opacity: 0.7;
+    }
+</style>

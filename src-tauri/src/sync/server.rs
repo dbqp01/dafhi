@@ -13,23 +13,26 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use qrcode::render::svg;
 use qrcode::QrCode;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{watch, Mutex};
 
 use crate::db::schema::is_path_under_folder;
 use crate::db::Database;
-use crate::models::{SyncNowPlaying, SyncProfile, SyncServerInfo};
+use crate::http_util::{
+    constant_time_eq, drain_body, read_limited_line, read_post_body, HEADER_READ_TIMEOUT,
+    MAX_HEADER_COUNT,
+};
+use crate::models::{SyncControlRequest, SyncNowPlaying, SyncProfile, SyncServerInfo};
 use crate::sync::discovery::{self, MdnsRegistration};
+use crate::sync::gateway::{self, RunningGateway};
 use crate::sync::manifest::{build_sync_manifest, ManifestServeItem, ManifestServeKind};
 use crate::sync::transcode::{ensure_ffmpeg_available, transcode_cache_dir, transcode_to_opus};
 use crate::sync::{decode_url_component, is_safe_rel_path, SYNC_PROTOCOL_VERSION};
 
 static TOKEN_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-const MAX_REQUEST_LINE_BYTES: usize = 8 * 1024;
-const MAX_HEADER_COUNT: usize = 64;
-const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_POST_BODY_BYTES: usize = 16 * 1024;
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 /// Rebuild the manifest on demand so lyrics aligned or tracks added after the
 /// server started still reach the next sync. Short TTL coalesces double taps.
@@ -45,6 +48,19 @@ struct CachedManifest {
 
 pub type NowPlayingFn = Arc<dyn Fn() -> SyncNowPlaying + Send + Sync>;
 
+/// A validated remote transport request. `source_path` is resolved from the
+/// serving manifest, never from client input.
+#[derive(Debug, Clone)]
+pub struct SyncControlCommand {
+    pub action: String,
+    pub position_ms: Option<u64>,
+    pub volume: Option<f32>,
+    pub source_path: Option<String>,
+}
+
+/// Runs a remote transport request on the machine serving the library.
+pub type ControlFn = Arc<dyn Fn(SyncControlCommand) -> Result<(), String> + Send + Sync>;
+
 #[derive(Clone)]
 struct ServerContext {
     token: String,
@@ -53,7 +69,9 @@ struct ServerContext {
     cache_dir: PathBuf,
     manifest: Arc<Mutex<CachedManifest>>,
     now_playing: NowPlayingFn,
+    control: ControlFn,
     device: String,
+    wan_url: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 pub struct RunningSyncServer {
@@ -61,13 +79,23 @@ pub struct RunningSyncServer {
     #[cfg(test)]
     local_addr: SocketAddr,
     mdns: Option<MdnsRegistration>,
+    gateway: Option<RunningGateway>,
     shutdown_tx: watch::Sender<bool>,
     join_handle: tokio::task::JoinHandle<()>,
 }
 
 impl RunningSyncServer {
-    pub fn info(&self) -> &SyncServerInfo {
-        &self.info
+    pub fn info(&self) -> SyncServerInfo {
+        let mut info = self.info.clone();
+        if let Some(gateway) = &self.gateway {
+            info.gateway = gateway.info();
+            info.wan_url = info.gateway.url.clone();
+            info.wan_qr_svg = info
+                .wan_url
+                .as_deref()
+                .and_then(|url| generate_qr_svg(url).ok());
+        }
+        info
     }
 
     #[cfg(test)]
@@ -76,6 +104,9 @@ impl RunningSyncServer {
     }
 
     pub async fn stop(self) {
+        if let Some(gateway) = self.gateway {
+            gateway.stop().await;
+        }
         if let Some(mdns) = self.mdns {
             mdns.stop();
         }
@@ -90,11 +121,12 @@ pub async fn start_sync_server(
     db: &Database,
     profile: SyncProfile,
     now_playing: NowPlayingFn,
+    control: ControlFn,
     token: String,
     preferred_port: u16,
 ) -> Result<RunningSyncServer, String> {
     let listener = bind_sync_listener(preferred_port).await?;
-    start_sync_server_with_listener(db, profile, now_playing, listener, token).await
+    start_sync_server_with_listener(db, profile, now_playing, control, listener, token, true).await
 }
 
 /// Test/embedded helper: binds an explicit address and generates a one-off token.
@@ -108,7 +140,17 @@ pub(crate) async fn start_sync_server_on(
         .await
         .map_err(|e| format!("Failed binding LAN sync server on {bind_addr}: {e}"))?;
     let now_playing: NowPlayingFn = Arc::new(SyncNowPlaying::default);
-    start_sync_server_with_listener(db, profile, now_playing, listener, generate_sync_token()).await
+    let control: ControlFn = Arc::new(|_| Ok(()));
+    start_sync_server_with_listener(
+        db,
+        profile,
+        now_playing,
+        control,
+        listener,
+        generate_sync_token(),
+        false,
+    )
+    .await
 }
 
 async fn build_cached_manifest(
@@ -162,8 +204,10 @@ async fn start_sync_server_with_listener(
     db: &Database,
     profile: SyncProfile,
     now_playing: NowPlayingFn,
+    control: ControlFn,
     listener: TcpListener,
     token: String,
+    enable_gateway: bool,
 ) -> Result<RunningSyncServer, String> {
     if profile != SyncProfile::Original {
         ensure_ffmpeg_available().await?;
@@ -195,6 +239,9 @@ async fn start_sync_server_with_listener(
         profile,
         track_count,
         port,
+        wan_url: None,
+        wan_qr_svg: None,
+        gateway: Default::default(),
     };
 
     // mDNS is best-effort: the QR keeps working when the network blocks multicast.
@@ -210,6 +257,15 @@ async fn start_sync_server_with_listener(
         }
     };
 
+    // WAN mapping is best-effort too: without a cooperative router the server
+    // simply stays LAN-only.
+    let wan_url: Arc<std::sync::Mutex<Option<String>>> = Arc::new(std::sync::Mutex::new(None));
+    let gateway = if enable_gateway && port != 0 && !local_addr.ip().is_loopback() {
+        gateway::start_gateway(port, token.clone(), Arc::clone(&wan_url))
+    } else {
+        None
+    };
+
     let ctx = ServerContext {
         token,
         profile,
@@ -217,7 +273,9 @@ async fn start_sync_server_with_listener(
         cache_dir,
         manifest: Arc::new(Mutex::new(cached)),
         now_playing,
+        control,
         device: discovery::device_name(),
+        wan_url,
     };
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
@@ -260,6 +318,7 @@ async fn start_sync_server_with_listener(
         #[cfg(test)]
         local_addr,
         mdns,
+        gateway,
         shutdown_tx,
         join_handle,
     })
@@ -377,12 +436,20 @@ fn generate_time_based_token() -> String {
 pub fn generate_qr_svg(data: &str) -> Result<String, String> {
     let code =
         QrCode::new(data.as_bytes()).map_err(|e| format!("Failed generating QR code: {e}"))?;
-    Ok(code
+    let svg = code
         .render::<svg::Color>()
         .min_dimensions(200, 200)
         .dark_color(svg::Color("#111111"))
         .light_color(svg::Color("#ffffff"))
-        .build())
+        .build();
+    // The renderer prepends an XML declaration; the frontend sanitizer only accepts
+    // markup that starts with <svg>.
+    Ok(svg
+        .trim_start()
+        .strip_prefix(r#"<?xml version="1.0" standalone="yes"?>"#)
+        .unwrap_or(svg.trim_start())
+        .trim_start()
+        .to_string())
 }
 
 async fn handle_connection(stream: TcpStream, ctx: ServerContext) -> Result<(), String> {
@@ -419,16 +486,32 @@ async fn handle_connection(stream: TcpStream, ctx: ServerContext) -> Result<(), 
         }
     }
 
-    if method != "GET" && method != "HEAD" {
+    if method != "GET" && method != "HEAD" && method != "POST" {
+        drain_body(&mut reader).await;
         write_simple_response(
             &mut writer,
             405,
             "Method Not Allowed",
-            "Only GET is supported",
+            "Only GET, HEAD and POST are supported",
         )
         .await?;
         return Ok(());
     }
+
+    // Drain the body before auth: replying 401/426 with the body still in the
+    // socket makes Windows close with RST and the client loses the status line.
+    let post_body = if method == "POST" {
+        match read_post_body(&mut reader, &headers, MAX_POST_BODY_BYTES).await {
+            Ok(body) => Some(body),
+            Err((status, message)) => {
+                drain_body(&mut reader).await;
+                write_simple_response(&mut writer, status, "Bad Request", &message).await?;
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
 
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p, q),
@@ -451,44 +534,22 @@ async fn handle_connection(stream: TcpStream, ctx: ServerContext) -> Result<(), 
         return Ok(());
     }
 
+    if let Some(body) = post_body {
+        return match path {
+            "/control" => serve_control(&mut writer, &body, &ctx).await,
+            "/sync-request" => serve_sync_request(&mut writer, &ctx).await,
+            _ => write_simple_response(&mut writer, 404, "Not Found", "Unknown endpoint").await,
+        };
+    }
+
     let head_only = method == "HEAD";
     match path {
         "/manifest" => serve_manifest(&mut writer, &ctx, head_only).await,
         "/now-playing" => serve_now_playing(&mut writer, &ctx, head_only).await,
+        "/server-info" => serve_server_info(&mut writer, &ctx, head_only).await,
         "/file" => serve_file(&mut writer, query, &headers, &ctx, head_only).await,
         _ => write_simple_response(&mut writer, 404, "Not Found", "Unknown endpoint").await,
     }
-}
-
-async fn read_limited_line<R: tokio::io::AsyncBufRead + Unpin>(
-    reader: &mut R,
-) -> Result<String, String> {
-    let mut buf = Vec::new();
-    loop {
-        let available = reader
-            .fill_buf()
-            .await
-            .map_err(|e| format!("Socket read error: {e}"))?;
-        if available.is_empty() {
-            break;
-        }
-        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
-            if buf.len() + pos + 1 > MAX_REQUEST_LINE_BYTES {
-                return Err("HTTP header line too large".to_string());
-            }
-            buf.extend_from_slice(&available[..=pos]);
-            reader.consume(pos + 1);
-            break;
-        }
-        if buf.len() + available.len() > MAX_REQUEST_LINE_BYTES {
-            return Err("HTTP header line too large".to_string());
-        }
-        let len = available.len();
-        buf.extend_from_slice(available);
-        reader.consume(len);
-    }
-    let text = String::from_utf8(buf).map_err(|_| "Non-UTF8 HTTP header".to_string())?;
-    Ok(text.trim_end_matches(['\r', '\n']).to_string())
 }
 
 fn is_authorized(headers: &HashMap<String, String>, query: &str, expected_token: &str) -> bool {
@@ -510,17 +571,6 @@ fn is_authorized(headers: &HashMap<String, String>, query: &str, expected_token:
         }
     }
     false
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (&x, &y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }
 
 fn query_param(query: &str, key: &str) -> Option<String> {
@@ -581,6 +631,148 @@ fn unix_millis() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// Public, non-secret facts a paired client uses to learn the WAN endpoint and
+/// which optional features this PC supports.
+async fn serve_server_info<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    ctx: &ServerContext,
+    head_only: bool,
+) -> Result<(), String> {
+    let track_count = ctx.manifest.lock().await.track_count;
+    let wan_url = ctx.wan_url.lock().ok().and_then(|url| url.clone());
+    let body = serde_json::to_vec(&serde_json::json!({
+        "version": SYNC_PROTOCOL_VERSION,
+        "device": ctx.device,
+        "profile": ctx.profile,
+        "trackCount": track_count,
+        "wanUrl": wan_url,
+        "control": true,
+    }))
+    .map_err(|e| format!("Failed serializing server info: {e}"))?;
+    write_json_body(writer, &body, head_only).await
+}
+
+/// `POST /control`: authenticated transport commands from a paired phone.
+async fn serve_control<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    body: &[u8],
+    ctx: &ServerContext,
+) -> Result<(), String> {
+    let request: SyncControlRequest = match serde_json::from_slice(body) {
+        Ok(request) => request,
+        Err(err) => {
+            return write_simple_response(
+                writer,
+                400,
+                "Bad Request",
+                &format!("Invalid control payload: {err}"),
+            )
+            .await;
+        }
+    };
+
+    let source_path = if request.action == "play-track" {
+        let rel = request.serve_rel_path.as_deref().unwrap_or_default();
+        if !is_safe_rel_path(rel) {
+            return write_simple_response(writer, 403, "Forbidden", "Invalid relative path").await;
+        }
+        let cache = ctx.manifest.lock().await;
+        let Some(item) = cache.serve_map.get(rel) else {
+            return write_simple_response(writer, 404, "Not Found", "Track not in sync manifest")
+                .await;
+        };
+        if item.kind != ManifestServeKind::Audio {
+            return write_simple_response(writer, 400, "Bad Request", "Track is not audio").await;
+        }
+        Some(item.source_path.to_string_lossy().into_owned())
+    } else {
+        None
+    };
+
+    let command = match request.action.as_str() {
+        "toggle" | "play" | "pause" | "next" | "previous" => SyncControlCommand {
+            action: request.action,
+            position_ms: None,
+            volume: None,
+            source_path,
+        },
+        "seek" => match request.position_ms {
+            Some(position_ms) => SyncControlCommand {
+                action: request.action,
+                position_ms: Some(position_ms),
+                volume: None,
+                source_path: None,
+            },
+            None => {
+                return write_simple_response(
+                    writer,
+                    400,
+                    "Bad Request",
+                    "seek requires positionMs",
+                )
+                .await;
+            }
+        },
+        "volume" => match request.volume.filter(|volume| volume.is_finite()) {
+            Some(volume) => SyncControlCommand {
+                action: request.action,
+                position_ms: None,
+                volume: Some(crate::audio::sanitize_volume(volume)),
+                source_path: None,
+            },
+            None => {
+                return write_simple_response(writer, 400, "Bad Request", "volume is invalid")
+                    .await;
+            }
+        },
+        "play-track" => SyncControlCommand {
+            action: request.action,
+            position_ms: None,
+            volume: None,
+            source_path,
+        },
+        other => {
+            return write_simple_response(
+                writer,
+                400,
+                "Bad Request",
+                &format!("Unknown control action: {other}"),
+            )
+            .await;
+        }
+    };
+
+    match (ctx.control)(command) {
+        Ok(()) => write_json_body(writer, br#"{"ok":true}"#, false).await,
+        Err(message) => write_simple_response(writer, 500, "Internal Server Error", &message).await,
+    }
+}
+
+/// `POST /sync-request`: the phone asks the PC to prepare a fresh snapshot
+/// before downloading. The cached manifest is refreshed like `GET /manifest`
+/// (TTL-coalesced) so two devices do not rebuild it back to back.
+async fn serve_sync_request<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    ctx: &ServerContext,
+) -> Result<(), String> {
+    let mut cache = ctx.manifest.lock().await;
+    if cache.built_at.elapsed() > MANIFEST_TTL {
+        *cache = build_cached_manifest(&ctx.db, ctx.profile, &ctx.cache_dir).await?;
+    }
+    let track_count = cache.track_count;
+    drop(cache);
+
+    let wan_url = ctx.wan_url.lock().ok().and_then(|url| url.clone());
+    let body = serde_json::to_vec(&serde_json::json!({
+        "ready": true,
+        "trackCount": track_count,
+        "profile": ctx.profile,
+        "wanUrl": wan_url,
+    }))
+    .map_err(|e| format!("Failed serializing sync request ack: {e}"))?;
+    write_json_body(writer, &body, false).await
 }
 
 async fn write_json_body<W: AsyncWriteExt + Unpin>(
