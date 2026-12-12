@@ -12,6 +12,8 @@
  *     project; `tauri android init` otherwise ships the template's default icons.
  *  5. Adds a release signing config driven by `ANDROID_RELEASE_*` env vars so CI
  *     can build a signed release APK instead of the debug variant.
+ *  6. Disables AGP 9's strict R8 keep-rule mode, which strips the default
+ *     constructors ML Kit's barcode providers rely on (mlkit#1007).
  */
 
 import fs from 'node:fs';
@@ -1406,13 +1408,20 @@ function patchProguardKeepRules() {
     const proguardPath = path.join(path.dirname(gradleAppPath), 'proguard-rules.pro');
     // R8 only sees Java/Kotlin callers. updateFromRust is called by name from Rust
     // (src-tauri/src/audio/media_controls.rs), so the release build would strip it.
+    // Explicit <init> keeps: AGP 9 no longer implies them for `-keep class` (see
+    // patchGradleProperties).
     const keepRules = [
-        '-keep class com.dbqp01.dafhi.PlaybackForegroundService { *; }',
+        '-keep class com.dbqp01.dafhi.PlaybackForegroundService { *; <init>(); }',
         '-keep class com.dbqp01.dafhi.PlaybackForegroundService$Companion { *; }',
-        '-keep class com.dbqp01.dafhi.SyncForegroundService { *; }',
+        '-keep class com.dbqp01.dafhi.SyncForegroundService { *; <init>(); }',
         '-keep class com.dbqp01.dafhi.SyncForegroundService$Companion { *; }',
-        '-keep class com.dbqp01.dafhi.MainActivity { *; }',
+        '-keep class com.dbqp01.dafhi.MainActivity { *; <init>(); }',
         '-keep class com.dbqp01.dafhi.MainActivity$Companion { *; }',
+        // ML Kit resolves its barcode providers reflectively; without these the
+        // release build NPEs inside BarcodeScanning.getClient (mlkit#1007).
+        '-keep class com.google.mlkit.** { *; <init>(); }',
+        '-keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; <init>(); }',
+        '-keep class com.google.android.gms.internal.mlkit_vision_barcode_bundled.** { *; <init>(); }',
     ];
 
     const existing = fs.existsSync(proguardPath) ? fs.readFileSync(proguardPath, 'utf8') : '';
@@ -1426,8 +1435,25 @@ function patchProguardKeepRules() {
     console.log(`[patch-android] Added R8 keep rules to ${path.relative(repoRoot, proguardPath)}`);
 }
 
+function patchGradleProperties() {
+    const propertiesPath = path.join(repoRoot, 'src-tauri', 'gen', 'android', 'gradle.properties');
+    const property = 'android.r8.strictFullModeForKeepRules=false';
+    const existing = fs.existsSync(propertiesPath) ? fs.readFileSync(propertiesPath, 'utf8') : '';
+    if (existing.includes('android.r8.strictFullModeForKeepRules')) {
+        console.log('[patch-android] strictFullModeForKeepRules already set');
+        return;
+    }
+    // AGP 9 defaults this to true: `-keep class A` stops implying `-keep class A
+    // { <init>(); }`, so libraries that instantiate kept classes reflectively
+    // (ML Kit barcode providers) crash with a NullPointerException on scan.
+    const block = `\n# AGP 9 strips default constructors that consumer keep rules assume.\n${property}\n`;
+    fs.writeFileSync(propertiesPath, `${existing.trimEnd()}\n${block}`, 'utf8');
+    console.log(`[patch-android] Set ${property} in ${path.relative(repoRoot, propertiesPath)}`);
+}
+
 patchIcons();
 patchManifest();
 patchKotlinSources();
 patchGradleSigning();
 patchProguardKeepRules();
+patchGradleProperties();
