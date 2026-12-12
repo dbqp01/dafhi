@@ -504,7 +504,7 @@
         if (!isTauriRuntime() || scanningQr) return;
         scanningQr = true;
         try {
-            const { scan, requestPermissions, Format } = await import(
+            const { scan, requestPermissions } = await import(
                 '@tauri-apps/plugin-barcode-scanner'
             );
             // scan() refuses to open the camera unless the permission was granted first.
@@ -513,7 +513,9 @@
                 appStore.showToast('Permite la cámara para escanear el QR del PC');
                 return;
             }
-            const scanned = await scan({ formats: [Format.QRCode] });
+            // No format filter: the Android plugin passes an invalid 0 format when
+            // asked for QR only (plugins-workspace#3337) and crashes the app.
+            const scanned = await scan({});
             const content = scanned?.content?.trim();
             if (!content) return;
             syncPairingUrl = content;
